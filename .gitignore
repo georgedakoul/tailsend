@@ -1,0 +1,6 @@
+/target
+/crates/app/public/net
+/dist
+*.jks
+*.keystore
+/dist-android

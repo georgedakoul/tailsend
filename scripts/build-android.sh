@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Builds dist-android/tailsend.apk. The target defaults to 64-bit ARM phones.
+#   scripts/build-android.sh [aarch64-linux-android | x86_64-linux-android]
+# It is signed with KEYSTORE and KEYSTORE_PASSWORD when both are set, else with the debug key.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK}"
+target=${1:-aarch64-linux-android}
+
+(cd crates/app && dx build --platform android --features mobile --release --target "$target")
+
+# dx writes a fresh project with its own icons and debug settings, so ours go on top.
+project=target/dx/tailsend/release/android/app
+cp -r crates/app/android/res/. "$project/app/src/main/res/"
+rm -f "$project"/app/src/main/res/mipmap-*dpi/ic_launcher.webp
+sed -i "s/versionCode = 1$/versionCode = $(git rev-list --count HEAD)/" "$project/app/build.gradle.kts"
+(cd "$project" && ./gradlew --quiet assembleRelease)
+
+tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+mkdir -p dist-android
+"$tools/zipalign" -f -P 16 4 "$project/app/build/outputs/apk/release/app-release-unsigned.apk" dist-android/tailsend.apk
+if [[ -n "${KEYSTORE:-}" && -n "${KEYSTORE_PASSWORD:-}" ]]; then
+  "$tools/apksigner" sign --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASSWORD dist-android/tailsend.apk
+else
+  echo "KEYSTORE is not set, signing with the debug key" >&2
+  "$tools/apksigner" sign --ks ~/.android/debug.keystore --ks-pass pass:android dist-android/tailsend.apk
+fi
+rm -f dist-android/*.idsig
+ls -l dist-android

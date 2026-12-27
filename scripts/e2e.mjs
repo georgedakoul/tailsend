@@ -1,0 +1,170 @@
+// Sends real files between two browsers over the real relays and compares hashes.
+// Usage: PLAYWRIGHT=/path/to/playwright-core CHROME=/usr/bin/chromium node scripts/e2e.mjs [shots-dir] [MB]
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import assert from "node:assert/strict";
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright-core");
+const [shots, megabytes = "8"] = process.argv.slice(2);
+if (shots) mkdirSync(shots, { recursive: true });
+const sha = (data) => createHash("sha256").update(data).digest("hex");
+
+// Real headers matter: the deployed security policy is part of what is under test.
+const headers = {};
+for (const line of readFileSync("dist/_headers", "utf8").split("\n")) {
+  const match = line.match(/^\s+(Content-Security-Policy): (.*)$/);
+  if (match) headers[match[1]] = match[2];
+}
+const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
+const server = createServer((request, response) => {
+  const path = new URL(request.url, "http://x").pathname;
+  try {
+    const body = readFileSync(join("dist", path === "/" ? "index.html" : path));
+    response.writeHead(200, { ...headers, "Content-Type": types[extname(path || "/")] ?? "text/html" }).end(body);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox"] });
+const errors = [];
+async function open(url, viewport) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 2, acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"] });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.goto(url);
+  return page;
+}
+let n = 0;
+const shot = async (page, name) => shots && page.screenshot({ path: join(shots, `${String(++n).padStart(2, "0")}-${name}.png`) });
+const phone = { width: 390, height: 844 };
+
+const folder = mkdtempSync(join(tmpdir(), "tailsend-e2e-"));
+const host = await open(origin, phone);
+await host.getByText("Choose anything").waitFor();
+await shot(host, "intro");
+await host.getByRole("button", { name: "Next" }).click();
+await shot(host, "intro");
+await host.getByRole("button", { name: "Next" }).click();
+await shot(host, "intro");
+await host.getByRole("button", { name: "Get started" }).click();
+await shot(host, "empty");
+
+// Pictures drawn by the browser, so that previews have something to decode.
+const pictures = await host.evaluate(() =>
+  Promise.all([30, 200, 330].map(async (hue, n) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 1600, height: n === 1 ? 2000 : 1100 });
+    const context = canvas.getContext("2d");
+    const paint = context.createLinearGradient(0, 0, 1600, 1100);
+    paint.addColorStop(0, `hsl(${hue} 70% 70%)`);
+    paint.addColorStop(1, `hsl(${hue + 60} 60% 35%)`);
+    context.fillStyle = paint;
+    context.fillRect(0, 0, 1600, 2000);
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  })));
+const files = {
+  "Παραλία.jpg": Buffer.from(pictures[0]),
+  "Portrait.jpg": Buffer.from(pictures[1]),
+  "Sunset.jpg": Buffer.from(pictures[2]),
+  "Holiday.mp4": randomBytes(Number(megabytes) * 1e6),
+  "Empty.txt": Buffer.alloc(0),
+};
+for (const [name, data] of Object.entries(files)) writeFileSync(join(folder, name), data);
+const chooser = host.waitForEvent("filechooser");
+await host.getByRole("button", { name: "Choose files" }).click();
+await (await chooser).setFiles(Object.keys(files).map((name) => join(folder, name)));
+await host.getByText("5 files").waitFor();
+await shot(host, "chosen");
+await host.getByRole("button", { name: "Create link" }).click();
+await host.getByText("Your share is open").waitFor({ timeout: 30_000 });
+await shot(host, "open");
+await host.getByRole("button", { name: "Copy link" }).click();
+const link = await host.evaluate(() => navigator.clipboard.readText());
+assert.match(link, /^https:\/\/tailsend\.koulouris\.dev\/#tc[\w-]{40,}$/);
+
+const guest = await open(origin + "/" + new URL(link).hash, phone);
+await guest.getByRole("heading", { name: "5 files" }).waitFor({ timeout: 40_000 });
+await guest.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 30_000 });
+await shot(guest, "received");
+assert.equal(await guest.getByText("Choose anything").count(), 0, "a recipient sees no tour");
+await host.getByText("1 person").waitFor();
+
+await guest.getByRole("button", { name: "View Portrait.jpg" }).click();
+await guest.locator(".stage .spinner").waitFor({ state: "detached", timeout: 30_000 });
+assert.equal(await guest.locator(".stage img").evaluate((image) => image.decode().then(() => image.naturalHeight)), 2000);
+await shot(guest, "viewer");
+await guest.keyboard.press("Escape");
+
+// One selected file through Downloads.
+await guest.getByRole("checkbox", { name: "Select Sunset.jpg" }).click();
+await shot(guest, "selected");
+const one = guest.waitForEvent("download");
+await guest.getByRole("button", { name: "Downloads" }).click();
+const download = await one;
+assert.equal(download.suggestedFilename(), "Sunset.jpg");
+assert.equal(sha(readFileSync(await download.path())), sha(files["Sunset.jpg"]));
+await guest.getByText("1 file saved to Downloads.").waitFor();
+await guest.getByRole("checkbox", { name: "Select Sunset.jpg" }).click();
+
+// Everything into a folder that already holds a file with one of the names. The browser's private
+// storage stands in for the folder, because a test cannot click a system dialog.
+await guest.evaluate(async () => {
+  const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("picked", { create: true });
+  await folder.getFileHandle("Sunset.jpg", { create: true });
+  window.showDirectoryPicker = async () => folder;
+});
+const started = Date.now();
+await guest.getByRole("button", { name: "Save all to folder" }).click();
+await guest.getByText(/Saving 4 of 5/).waitFor({ timeout: 60_000 });
+await guest.waitForTimeout(1500);
+await shot(guest, "saving");
+
+// A dropped connection in the middle must resume, not restart or corrupt.
+await guest.context().setOffline(true);
+await guest.waitForTimeout(1500);
+await guest.context().setOffline(false);
+
+await guest.getByText("5 files saved to your folder.").waitFor({ timeout: 600_000 });
+const seconds = (Date.now() - started) / 1000;
+await shot(guest, "saved");
+const saved = await guest.evaluate(async () => {
+  const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("picked");
+  const result = {};
+  for await (const [name, handle] of folder.entries()) {
+    const digest = await crypto.subtle.digest("SHA-256", await (await handle.getFile()).arrayBuffer());
+    result[name] = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  return result;
+});
+const expected = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, sha(data)]));
+expected["Sunset (2).jpg"] = expected["Sunset.jpg"];
+expected["Sunset.jpg"] = sha("");
+assert.deepEqual(saved, expected);
+console.log(`folder save: ${megabytes} MB in ${seconds.toFixed(1)} s, including 1.5 s offline`);
+
+const desktop = await open(origin + "/" + new URL(link).hash, { width: 1280, height: 800 });
+await desktop.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 60_000 });
+await shot(desktop, "desktop");
+
+await host.getByRole("button", { name: "Stop sharing" }).click();
+await host.getByRole("button", { name: "Close the link" }).click();
+await host.getByRole("button", { name: "Create link" }).waitFor();
+const late = await open(origin + "/" + new URL(link).hash, phone);
+await late.getByText("This share is not open").waitFor({ timeout: 40_000 });
+await shot(late, "closed");
+
+const unexpected = errors.filter((text) => !/ERR_INTERNET_DISCONNECTED|WebSocket/.test(text));
+assert.deepEqual(unexpected, []);
+console.log("ok");
+await browser.close();
+server.close();

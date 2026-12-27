@@ -1,0 +1,48 @@
+# The upstream browser crate is a `cdylib`, which Cargo cannot depend on. This manifest builds the
+# same source as a library. See docs/adr/0003. Keep the dependencies equal to
+# vendor/tailcat-rs/wasm/Cargo.toml when the submodule moves.
+[package]
+name = "tailcat-web"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "BSD-3-Clause"
+repository = "https://github.com/spullara/tailcat-rs"
+publish = false
+autobins = false
+
+[lib]
+path = "../../vendor/tailcat-rs/wasm/src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+aead = "0.5"
+base64 = "0.22"
+blake2 = "0.10"
+chacha20poly1305 = "0.10"
+ciborium = "0.2"
+console_error_panic_hook = "0.1"
+crypto_box = { version = "0.9", features = ["salsa20", "getrandom"] }
+getrandom = { version = "0.2", features = ["js"] }
+gloo-net = { version = "0.6", default-features = false, features = ["http"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+hex = "0.4"
+hmac = "0.12"
+js-sys = "0.3"
+ml-kem = { version = "0.3.8", features = ["hazmat", "zeroize"] }
+parking_lot = "0.12"
+portable-atomic = { version = "1", features = ["fallback"] }
+rand = "0.8"
+rand_core = { version = "0.6", features = ["getrandom"] }
+ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tracing = "0.1"
+smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv6", "socket-tcp", "assembler-max-segment-count-32"] }
+wasm-bindgen = "0.2.127"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "BinaryType", "CloseEvent", "ErrorEvent", "Event", "MessageEvent", "ReadableStream", "ReadableStreamDefaultReader", "WebSocket", "console"] }
+web-time = "1"
+x25519-dalek = { version = "2", features = ["reusable_secrets", "static_secrets"] }
+

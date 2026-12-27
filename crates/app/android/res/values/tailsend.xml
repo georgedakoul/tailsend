@@ -1,0 +1,9 @@
+<resources>
+    <color name="ink">#111317</color>
+    <color name="paper">#fafafa</color>
+    <style name="TailSend" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+    </style>
+</resources>

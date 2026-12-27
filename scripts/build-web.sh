@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Builds the web app into dist/. Pass --debug for a faster, larger build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+profile=release
+[[ "${1:-}" == --debug ]] && profile=debug
+flags=()
+[[ $profile == release ]] && flags=(--release)
+
+net=crates/app/public/net
+rm -rf "$net" dist
+cargo build -p tailsend-worker --target wasm32-unknown-unknown "${flags[@]}"
+wasm-bindgen --target web --no-typescript --out-dir "$net" \
+  "target/wasm32-unknown-unknown/$profile/tailsend_worker.wasm"
+cp crates/worker/worker.js "$net/"
+
+(cd crates/app && dx build --platform web --features web "${flags[@]}")
+cp -r "target/dx/tailsend/$profile/web/public" dist

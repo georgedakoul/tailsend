@@ -1,0 +1,91 @@
+use std::collections::HashSet;
+
+const MAX_BYTES: usize = 200;
+
+/// Turns a name chosen by the other side into one that is safe to create in a folder.
+pub fn safe_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            // Invisible direction marks can disguise `exe.jpg` as `gpj.exe`.
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches(['.', ' ']);
+    if cleaned.is_empty() {
+        return "file".into();
+    }
+    let (stem, extension) = split(cleaned);
+    let extension = truncate(extension, 20);
+    format!("{}{extension}", truncate(stem, MAX_BYTES - extension.len()))
+}
+
+/// `photo.jpg` becomes `photo (2).jpg`.
+pub fn numbered(name: &str, n: usize) -> String {
+    let (stem, extension) = split(name);
+    format!("{stem} ({n}){extension}")
+}
+
+/// Safe names, with repeats numbered. Case is ignored, as Windows and macOS folders do.
+pub fn unique_names(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            let base = safe_name(&name);
+            let mut name = base.clone();
+            let mut n = 1;
+            while !seen.insert(name.to_lowercase()) {
+                n += 1;
+                name = numbered(&base, n);
+            }
+            name
+        })
+        .collect()
+}
+
+fn split(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+fn truncate(text: &str, max: usize) -> &str {
+    &text[..text.floor_char_boundary(max)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hostile_names_cannot_leave_the_folder() {
+        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
+        assert_eq!(safe_name("C:\\a\0b.txt"), "C__a_b.txt");
+        assert_eq!(safe_name("photo\u{202e}gpj.exe"), "photo_gpj.exe");
+        for empty in ["", ".", "..", " . "] {
+            assert_eq!(safe_name(empty), "file");
+        }
+    }
+
+    #[test]
+    fn long_and_greek_names_keep_their_extension() {
+        assert_eq!(safe_name("Διακοπές 2026.jpg"), "Διακοπές 2026.jpg");
+        let long = safe_name(&format!("{}.mp4", "ώ".repeat(500)));
+        assert!(long.len() <= MAX_BYTES && long.ends_with(".mp4"));
+        assert!(safe_name(&format!("a.{}", "x".repeat(900))).len() <= MAX_BYTES);
+    }
+
+    #[test]
+    fn repeats_are_numbered() {
+        let names = ["a.jpg", "A.jpg", "a (2).jpg", "a.jpg"].map(String::from);
+        assert_eq!(
+            unique_names(names),
+            ["a.jpg", "A (2).jpg", "a (2) (2).jpg", "a (3).jpg"]
+        );
+    }
+}

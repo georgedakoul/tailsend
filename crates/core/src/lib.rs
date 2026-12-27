@@ -1,0 +1,17 @@
+//! The TailSend wire protocol, shared by the Android host, the browser host and the recipient.
+//!
+//! One connection carries a sequence of exchanges. A request is a length-prefixed JSON [`Request`].
+//! The answer is a length-prefixed JSON [`Reply`], followed by raw bytes when it is `Data`.
+#![allow(async_fn_in_trait)]
+
+pub mod bridge;
+mod link;
+mod names;
+mod wire;
+
+pub use link::{address_from_link, share_link};
+pub use names::{numbered, safe_name, unique_names};
+pub use wire::{Client, Conn, Entry, Reply, Request, Source, serve};
+
+/// The Tailcat port a share listens on.
+pub const PORT: u16 = 1;
