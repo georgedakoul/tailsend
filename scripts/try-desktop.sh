@@ -22,7 +22,7 @@ else
   installer=$(cygpath -w "$(ls "$PWD"/dist-desktop/*.exe)")
   webview() {
     ls "/c/Program Files (x86)/Microsoft/EdgeWebView/Application" 2>&1 || true
-    powershell -Command "Get-ItemProperty -ErrorAction SilentlyContinue 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}','HKCU:\\Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Format-List pv,location"
+    powershell -Command "Get-ItemProperty -ErrorAction SilentlyContinue 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}','HKCU:\\Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Format-List pv,location" || true
   }
   echo "webview before:"; webview
   powershell -Command "Start-Process -Wait '$installer' -ArgumentList '/S'"
@@ -65,6 +65,18 @@ PY
 "$app" "$PWD/crates/app/assets/photos/pier.jpg" > dist-desktop/try/log.txt 2>&1 &
 process=$!
 sleep 25
+if ! kill -0 "$process" 2>/dev/null; then
+  cat dist-desktop/try/log.txt
+  if [[ $(uname -s) != Darwin ]]; then
+    folder=$(ls -d "/c/Program Files (x86)/Microsoft/EdgeWebView/Application"/[0-9]* | tail -1)
+    echo "second attempt with $folder"; ls "$folder" | head -40
+    WEBVIEW2_BROWSER_EXECUTABLE_FOLDER=$(cygpath -w "$folder") RUST_BACKTRACE=1 "$app" > dist-desktop/try/log2.txt 2>&1 &
+    process=$!
+    sleep 25
+    kill -0 "$process" && echo "the second attempt runs"
+    head -c 3000 dist-desktop/try/log2.txt
+  fi
+fi
 picture window
 sleep "$seconds"
 picture later
