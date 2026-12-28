@@ -5,7 +5,7 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. Healthy: `test result: ok. 7 passed` and `ok. 2 passed`.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 10, 5 and 3 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.
@@ -16,7 +16,10 @@ design, `docs/adr/` the decisions.
 - The page's security policy forbids `eval`. `document::eval`, `document::Title` and similar Dioxus
   helpers use it on the web and stop the whole interface. The end-to-end test catches this.
 - `dx`, the `dioxus` crate and `wasm-bindgen` need matching versions: 0.7.10, 0.7.10, `Cargo.lock`.
-- Closing the Android window ends the process, which the window library does. The share ends with it.
+- Closing the Android window ends the process, which the window library does. The service then starts
+  a new one, and `platform/android/saved.rs` brings the shares back with the same link.
+- Text fields use `initial_value`. A controlled `value` loses letters under fast typing on Android.
+- The wire format has users in the field: new parts of `Folder` need `#[serde(default)]`.
 - Do not open extra connections to beat the shared relays' rate limit. They are a free public service.
 - Deploying is `npx wrangler deploy` after a web build. It goes live at once, so ask first.
 - Cloudflare Access locks every `*.koulouris.dev` name by default. The entry "tailsend (public)" opens

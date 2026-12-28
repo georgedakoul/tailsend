@@ -42,12 +42,13 @@ pub fn Create() -> Element {
             }
             div { class: "fields",
                 label { r#for: "share-name", "Name" }
+                // Setting the text on every key would race with fast typing.
                 input {
                     id: "share-name",
                     placeholder: "Summer in Naxos",
                     maxlength: "60",
                     autocomplete: "off",
-                    value: "{draft.name}",
+                    initial_value: "{ui.state.peek().draft.name}",
                     oninput: move |event| platform::edit_draft(|draft| draft.name = event.value()),
                 }
                 if draft.cover.is_some() {

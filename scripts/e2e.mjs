@@ -247,6 +247,7 @@ await host.locator(".photo img").waitFor();
 assert.equal(await host.getByLabel("Your name").inputValue(), "Μαρία", "the profile is remembered");
 
 async function iphone() {
+  const before = new Set(records.keys());
   const safari = await webkit.launch();
   const context = await safari.newContext(devices["iPhone 15"]);
   // The test engine has no share sheet, so this one records what it would have been given.
@@ -292,6 +293,8 @@ async function iphone() {
   await friend.getByRole("button", { name: "Downloads" }).click();
   assert.equal(sha(readFileSync(await (await save).path())), sha(files["Portrait.jpg"]));
   await safari.close();
+  // A closed page cannot delete its record. The real one expires.
+  for (const id of records.keys()) if (!before.has(id)) records.delete(id);
   console.log("iphone ok");
 }
 

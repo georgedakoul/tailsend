@@ -56,8 +56,7 @@ pub fn PhotoButton() -> Element {
 #[component]
 pub fn NameField() -> Element {
     let ui = use_context::<Ui>();
-    // The field keeps its own text, so that clearing it to type a new name is not fought.
-    let mut text = use_signal(|| ui.state.peek().profile.name.clone());
+    let name = use_hook(|| ui.state.peek().profile.name.clone());
     rsx! {
         div { class: "fields",
             label { r#for: "my-name", "Your name" }
@@ -65,9 +64,9 @@ pub fn NameField() -> Element {
                 id: "my-name",
                 maxlength: "40",
                 autocomplete: "name",
-                value: "{text}",
+                // Setting the text on every key would race with fast typing.
+                initial_value: "{name}",
                 oninput: move |event| {
-                    text.set(event.value());
                     let name = tailsend_core::display_name(&event.value());
                     if !name.is_empty() {
                         platform::set_name(&name);

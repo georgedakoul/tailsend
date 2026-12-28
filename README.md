@@ -2,25 +2,29 @@
 
 Send photos, videos and any other file straight from your phone, with one link and no size limit.
 
-You pick files and get a link. While you keep the share open, anyone with the link sees the files in
+You put files in a folder, give it a name and a picture, and get a short link. While the share is open, anyone with the link sees the files in
 their browser and saves one, some or all of them. They install nothing. The files are never uploaded
 to a server: they travel end-to-end encrypted from your device to theirs, over
 [Tailcat](https://github.com/tailscale/tailcat). The app is written in Rust.
 
-| Introduction | Sending from Android | Receiving in a browser |
+| Your shares | One share | What people see |
 | :---: | :---: | :---: |
-| ![The first step of the introduction](docs/images/intro.webp) | ![An open share with its QR code](docs/images/share.webp) | ![The recipient's view of the files](docs/images/receive.webp) |
+| ![Two open shares drawn as folders](docs/images/home.webp) | ![An open share with its QR code](docs/images/share.webp) | ![The recipient's view of the files](docs/images/receive.webp) |
 
 ## Use it
 
 | Device | How to get it | What you can do |
 | --- | --- | --- |
-| Android 10 or newer | The APK from [Releases](https://github.com/georgedakoul/tailsend/releases) | Send. The share stays open while the phone is locked. |
+| Android 10 or newer | The APK from [Releases](https://github.com/georgedakoul/tailsend/releases) | Send. Shares stay open while the phone is locked, after TailSend is closed, and after a restart. |
 | iPhone and iPad | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) in Safari, then Share, then Add to Home Screen | Send while the screen is on. Receive. |
 | PC and Mac | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) | Send while the tab is open. Receive. |
 
-**To send:** choose files, press Create link, and send the link or show the QR code. Press Stop when
-everyone has the files.
+**To send:** press New share and choose files. Give the folder a name and a picture if you like, and
+choose how long it stays open: 1, 3, 7 or 30 days, or until you stop it. Press Create link, then send
+the link or show the QR code. You can have several shares open at once and stop each one at any time.
+
+**Your profile** is a name and a photo that people see on your shares. It starts with an invented name
+and is kept only on your device.
 
 **To receive:** open the link. Tap a photo to see it in full, tick the files you want, or save
 everything.
@@ -42,20 +46,22 @@ store. Updates do not arrive by themselves, so check Releases for a newer versio
 ```mermaid
 sequenceDiagram
     participant S as Sender's device
-    participant R as Tailcat relay
     participant W as tailsend.koulouris.dev
+    participant R as Tailcat relay
     participant B as Recipient's browser
 
-    S->>S: Make a new key and listen
+    S->>S: Make a new key and a ten-character code
     S->>R: Wait for visitors at the nearest relay
+    S->>W: Store the address, encrypted with the code
     S-->>B: Send the link in any chat
-    B->>W: Load the web page (the part after # is not sent)
-    W-->>B: Page and WebAssembly
-    B->>R: Connect with the address from the link
+    B->>W: Load the web page (the code after # is not sent)
+    W-->>B: Page, WebAssembly and the encrypted address
+    B->>B: Decrypt the address with the code
+    B->>R: Connect to the address
     R->>S: Pass on encrypted packets
     Note over S,B: WireGuard tunnel from end to end. The relay sees only ciphertext.
     B->>S: List the files
-    S-->>B: Names, sizes and previews
+    S-->>B: Folder name, sender, file names, sizes and previews
     B->>S: File 3, from byte 0
     S-->>B: The file
     Note over S,B: The connection drops and comes back
@@ -63,18 +69,21 @@ sequenceDiagram
     S-->>B: The rest of the file
 ```
 
-1. **The link is the key.** Pressing Create link makes a new Tailcat address, which holds the public
-   key and a secret of that share. It sits after the `#` of the link, and browsers never send that
-   part to a web server.
-2. **The web server only serves the app.** It is a set of static files. It never sees a file, a file
-   name or an address.
+1. **The link is the key.** Each share gets its own Tailcat address and a random code. The code sits
+   after the `#` of the link, and browsers never send that part to a web server.
+2. **The web server cannot open a share.** It serves the app and keeps one small record per share: the
+   address, encrypted with a key that only the code yields. It never sees a file or a name. The
+   record is deleted when the share stops, and expires within two days if the sender disappears.
 3. **The relay joins two devices that cannot reach each other.** It forwards WireGuard packets that
    it cannot read.
 4. **The sender's device answers requests.** It lists the files, makes small previews, and reads each
-   file from disk as it goes out. Nothing outside the chosen files can be asked for.
+   file from disk as it goes out, unchanged. Nothing outside the chosen files can be asked for.
 5. **The recipient writes to disk as bytes arrive.** They go to the chosen folder, or to the
    browser's private storage first. An interrupted file continues where it stopped.
 6. **Stop ends everything.** The key is thrown away, so the old link can never work again.
+7. **Android remembers open shares.** Their keys and the permission to read their files are kept in the
+   app's private storage, so after a restart each share returns with the same link. Files that were
+   deleted or edited meanwhile are left out.
 
 ## Limits worth knowing
 
@@ -84,8 +93,7 @@ sequenceDiagram
   minutes for a gigabyte.
 - **An iPhone pauses web apps.** A share from an iPhone stops while the screen is off or another app
   is in front. The page keeps the screen on while a share is open.
-- **On Android, swiping TailSend out of the recent apps ends the share.** Locking the phone, pressing
-  Home or using other apps does not.
+- **Shares from a browser end with the page.** Only the Android app brings them back.
 - **Some Android makers stop background apps** in spite of the notification. If shares die on such a
   phone, turn off battery optimization for TailSend.
 - **The recipient needs free space** for what they save. Private browsing windows may keep files in
@@ -114,6 +122,7 @@ Please report a vulnerability through
 | `crates/core` | The wire protocol, file name safety and links. No platform code. |
 | `crates/app` | The interface, in [Dioxus](https://dioxuslabs.com). `src/platform` holds what differs between Android and the web, `android` the Kotlin that Rust cannot replace: file picker, notification, service. |
 | `crates/worker` | Networking for the web, in a Web Worker so that a hidden tab keeps its speed. |
+| `site` | The Cloudflare Worker that keeps the encrypted records behind short links. |
 | `crates/tailcat-web` | A manifest that builds the browser half of tailcat-rs as a library. |
 | `vendor/tailcat-rs` | The pinned upstream source, as a git submodule. |
 | `docs/adr` | Why things are the way they are. |
@@ -124,7 +133,7 @@ A connection carries requests one after another. Each is a 4-byte big-endian len
 
 | Request | Answer |
 | --- | --- |
-| `{"op":"list"}` | `{"kind":"files","files":[{"name","size","mime"}]}` |
+| `{"op":"list"}` | `{"kind":"files","files":[{"name","size","mime"}],"name","cover","sender","ends"}` |
 | `{"op":"thumb","id":2}` | `{"kind":"data","len":N}` and N bytes of JPEG, or `{"kind":"missing"}` |
 | `{"op":"file","id":2,"offset":0}` | `{"kind":"data","len":N}` and the file from that offset, or `{"kind":"missing"}` |
 
@@ -165,6 +174,7 @@ Set `KEYSTORE` and `KEYSTORE_PASSWORD` to sign with your own key. Without them t
 
 ```sh
 cargo test -p tailsend-core -p tailsend
+node --test site/
 ```
 
 The end-to-end test builds on the web output. It sends files between real browsers over the real
@@ -178,13 +188,19 @@ Add `WEBKIT=1` to play an iPhone too, as recipient and as sender.
 
 ## Host your own
 
-The web app is static. `wrangler.jsonc` publishes it to Cloudflare with `npx wrangler deploy`. On
-another host, send the headers in `crates/app/public/_headers`. Change the domain in
-`crates/core/src/link.rs` and `wrangler.jsonc`.
+`npx wrangler deploy` publishes the web app and the Worker to Cloudflare. First create your own KV
+namespace with `npx wrangler kv namespace create tailsend-links`, put its id in `wrangler.jsonc`, and
+change the domain there and in `crates/core/src/link.rs`. On another host, send the headers in
+`crates/app/public/_headers`. Without the Worker, links are long but work.
 
 To use [your own relay](https://github.com/tailscale/tailscale/tree/main/cmd/derper#derp) instead of
 Tailscale's, publish a relay map with CORS enabled, then point `RELAY_MAP` in `crates/worker/src/js.rs`
 and `fetch_derp_map` in `crates/app/src/platform/android.rs` at it.
+
+## Support
+
+TailSend is free and has no ads. If it saves you time, you can
+[sponsor its development](https://github.com/sponsors/georgedakoul).
 
 ## License
 
