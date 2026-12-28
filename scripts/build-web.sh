@@ -17,3 +17,6 @@ cp crates/worker/worker.js "$net/"
 
 (cd crates/app && dx build --platform web --features web "${flags[@]}")
 cp -r "target/dx/tailsend/$profile/web/public" dist
+
+# Their licenses ask for this text to travel with the binary.
+cat LICENSE vendor/tailcat-rs/LICENSE vendor/tailcat-rs/THIRD_PARTY_NOTICES.md > dist/licenses.txt

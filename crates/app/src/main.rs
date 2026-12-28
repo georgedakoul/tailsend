@@ -17,7 +17,10 @@ fn main() {
 fn App() -> Element {
     let mut introducing = use_signal(|| !platform::introduced());
     rsx! {
-        document::Title { "TailSend" }
+        // On the web index.html has the title, and setting it here needs an `eval` the page forbids.
+        if cfg!(target_os = "android") {
+            document::Title { "TailSend" }
+        }
         document::Stylesheet { href: CSS }
         Screen { on_help: move |_| introducing.set(true) }
         // A recipient came for the files, not for a tour of how to send.

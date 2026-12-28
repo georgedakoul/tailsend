@@ -1,0 +1,8 @@
+{
+  "name": "tailsend",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "dist", "not_found_handling": "none" },
+  "routes": [{ "pattern": "tailsend.koulouris.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

@@ -1,4 +1,5 @@
 // Sends real files between two browsers over the real relays and compares hashes.
+// With WEBKIT=1 it also plays an iPhone, as recipient and as sender.
 // Usage: PLAYWRIGHT=/path/to/playwright-core CHROME=/usr/bin/chromium node scripts/e2e.mjs [shots-dir] [MB]
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import assert from "node:assert/strict";
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright-core");
+const { chromium, webkit, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright-core");
 const [shots, megabytes = "8"] = process.argv.slice(2);
 if (shots) mkdirSync(shots, { recursive: true });
 const sha = (data) => createHash("sha256").update(data).digest("hex");
@@ -156,12 +157,62 @@ const desktop = await open(origin + "/" + new URL(link).hash, { width: 1280, hei
 await desktop.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 60_000 });
 await shot(desktop, "desktop");
 
+if (process.env.WEBKIT) await iphone();
+
 await host.getByRole("button", { name: "Stop sharing" }).click();
 await host.getByRole("button", { name: "Close the link" }).click();
 await host.getByRole("button", { name: "Create link" }).waitFor();
 const late = await open(origin + "/" + new URL(link).hash, phone);
 await late.getByText("This share is not open").waitFor({ timeout: 40_000 });
 await shot(late, "closed");
+
+async function iphone() {
+  const safari = await webkit.launch();
+  const context = await safari.newContext(devices["iPhone 15"]);
+  // The test engine has no share sheet, so this one records what it would have been given.
+  await context.addInitScript(() => {
+    navigator.share = async ({ files }) => {
+      window.shared = await Promise.all([...files].map(async (file) => {
+        const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+        return [file.name, file.type, [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")];
+      }));
+    };
+  });
+  const phone = await context.newPage();
+  phone.on("pageerror", (error) => errors.push(`iphone: ${error}`));
+  phone.on("console", (message) => message.type() === "error" && errors.push(`iphone: ${message.text()}`));
+  await phone.goto(origin + "/" + new URL(link).hash);
+  await phone.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 60_000 });
+  await phone.getByRole("button", { name: "Save all" }).click();
+  await phone.getByText("5 files ready.").waitFor({ timeout: 600_000 });
+  await shot(phone, "iphone-ready");
+  await phone.getByRole("button", { name: "Save to Photos or Files" }).click();
+  await phone.waitForFunction(() => window.shared);
+  const shared = await phone.evaluate(() => window.shared);
+  assert.deepEqual(Object.fromEntries(shared.map(([name, , hash]) => [name, hash])), Object.fromEntries(Object.entries(files).map(([name, data]) => [name, sha(data)])));
+  assert.equal(shared.find(([name]) => name === "Sunset.jpg")[1], "image/jpeg");
+
+  const sender = await context.newPage();
+  await sender.goto(origin);
+  await sender.getByRole("button", { name: "Next" }).click();
+  await sender.getByRole("button", { name: "Next" }).click();
+  await sender.getByText("Add to Home Screen").waitFor();
+  await shot(sender, "iphone-intro");
+  await sender.getByRole("button", { name: "Get started" }).click();
+  const chooser = sender.waitForEvent("filechooser");
+  await sender.getByRole("button", { name: "Choose files" }).click();
+  await (await chooser).setFiles(join(folder, "Portrait.jpg"));
+  await sender.getByRole("button", { name: "Create link" }).click();
+  const shown = await sender.locator(".link").innerText({ timeout: 40_000 });
+  await shot(sender, "iphone-open");
+  const friend = await open(origin + "/" + new URL(shown).hash, { width: 390, height: 844 });
+  await friend.waitForFunction(() => document.querySelectorAll(".preview img").length === 1, null, { timeout: 60_000 });
+  const save = friend.waitForEvent("download");
+  await friend.getByRole("button", { name: "Downloads" }).click();
+  assert.equal(sha(readFileSync(await (await save).path())), sha(files["Portrait.jpg"]));
+  await safari.close();
+  console.log("iphone ok");
+}
 
 const unexpected = errors.filter((text) => !/ERR_INTERNET_DISCONNECTED|WebSocket/.test(text));
 assert.deepEqual(unexpected, []);

@@ -29,6 +29,7 @@ pub struct Picked {
 }
 
 #[derive(Clone, Default, PartialEq)]
+#[cfg_attr(not(any(target_os = "android", target_arch = "wasm32")), allow(dead_code))]
 pub enum Hosting {
     #[default]
     Closed,
