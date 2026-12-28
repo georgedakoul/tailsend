@@ -41,7 +41,7 @@ jobs:
           zipfile.ZipFile(archive).extractall(target)
           PY
           chmod -R +x "$RUNNER_TEMP/dx"
-          dirname "$(find "$RUNNER_TEMP/dx" -name 'dx' -o -name 'dx.exe' | head -1)" >> "$GITHUB_PATH"
+          dirname "$(find "$RUNNER_TEMP/dx" -type f \( -name dx -o -name dx.exe \) | head -1)" >> "$GITHUB_PATH"
       - run: scripts/build-desktop.sh
       - name: Install and try
         env:
