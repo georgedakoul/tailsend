@@ -1,4 +1,8 @@
 //! What differs between a phone and a browser: picking files, hosting them and remembering.
+#![cfg_attr(
+    not(any(target_os = "android", target_arch = "wasm32")),
+    allow(dead_code)
+)]
 
 #[cfg(target_os = "android")]
 mod android;
@@ -44,10 +48,6 @@ pub struct Draft {
 }
 
 #[derive(Clone, PartialEq)]
-#[cfg_attr(
-    not(any(target_os = "android", target_arch = "wasm32")),
-    allow(dead_code)
-)]
 pub enum Hosting {
     Opening,
     Open(String),
