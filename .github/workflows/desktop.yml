@@ -1,0 +1,38 @@
+# Builds the Windows and Mac installers, starts each app once and keeps a picture of its window.
+# Started by hand. It publishes nothing.
+name: desktop
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, runs-on: windows-latest, dx: x86_64-pc-windows-msvc }
+          - { name: mac-apple-silicon, runs-on: macos-latest, dx: aarch64-apple-darwin }
+          - { name: mac-intel, runs-on: macos-15-intel, dx: x86_64-apple-darwin }
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+      - name: Install dx
+        run: |
+          base=https://github.com/DioxusLabs/dioxus/releases/download/v0.7.10/dx-${{ matrix.dx }}
+          curl -fsSLO "$base.zip" && curl -fsSLO "$base.sha256"
+          expected=$(grep '\.zip$' "$(basename "$base").sha256" | cut -d' ' -f1)
+          actual=$(openssl dgst -sha256 -r "$(basename "$base").zip" | cut -d' ' -f1)
+          test -n "$expected" && test "$expected" = "$actual"
+          mkdir -p "$RUNNER_TEMP/dx" && unzip -q "$(basename "$base").zip" -d "$RUNNER_TEMP/dx"
+          dirname "$(find "$RUNNER_TEMP/dx" -name 'dx' -o -name 'dx.exe' | head -1)" >> "$GITHUB_PATH"
+      - run: scripts/build-desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist-desktop
