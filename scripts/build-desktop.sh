@@ -58,5 +58,18 @@ RUN
   install -m755 "$work/image" "$image"
   rm -rf "$work"
 }
-if [[ $platform == linux ]]; then complete_appimage "$PWD/$out/tailsend-linux.AppImage"; fi
+# The bundler may store the program as a sparse file, which dpkg refuses to unpack, and it names no
+# maintainer.
+complete_deb() {
+  local package=$1 work
+  work=$(mktemp -d)
+  dpkg-deb -R "$package" "$work/root"
+  sed -i 's|^Maintainer: .*|Maintainer: Georgios Damianos Koulouris <https://github.com/georgedakoul/tailsend>|' "$work/root/DEBIAN/control"
+  dpkg-deb --root-owner-group -Zxz -b "$work/root" "$package" >/dev/null
+  rm -rf "$work"
+}
+if [[ $platform == linux ]]; then
+  complete_deb "$PWD/$out/tailsend-linux.deb"
+  complete_appimage "$PWD/$out/tailsend-linux.AppImage"
+fi
 ls -l "$out"
