@@ -27,9 +27,38 @@ pub fn extension(name: &str) -> String {
     }
 }
 
+pub fn time_left(ends: u64, now: u64) -> String {
+    const MINUTE: u64 = 60_000;
+    let minutes = ends.saturating_sub(now).div_ceil(MINUTE);
+    // Rounded to the nearest, so a share made for 3 days starts at 3 days.
+    match minutes {
+        0..=1 => "Less than a minute left".into(),
+        2..60 => format!("{minutes} minutes left"),
+        60..1410 => count(((minutes + 30) / 60) as usize, "hour left", "hours left"),
+        _ => count(((minutes + 720) / 1440) as usize, "day left", "days left"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_left_reads_naturally() {
+        const HOUR: u64 = 3_600_000;
+        for (left, text) in [
+            (0, "Less than a minute left"),
+            (90_000, "2 minutes left"),
+            (HOUR, "1 hour left"),
+            (23 * HOUR, "23 hours left"),
+            (24 * HOUR - 1000, "1 day left"),
+            (72 * HOUR - 1000, "3 days left"),
+            (30 * 24 * HOUR, "30 days left"),
+        ] {
+            assert_eq!(time_left(1000 + left, 1000), text);
+        }
+        assert_eq!(time_left(0, 1000), "Less than a minute left");
+    }
 
     #[test]
     fn sizes_read_naturally_at_the_edges() {

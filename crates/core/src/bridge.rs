@@ -1,14 +1,18 @@
 //! Messages between the page and its networking worker. Objects that JSON cannot carry (files,
 //! folder handles, blobs) travel beside the message, in the order the variant documents.
 
-use crate::Entry;
+use crate::Folder;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToWorker {
     /// Beside it: one `File` per entry.
-    Host(Vec<Entry>),
-    StopHosting,
+    Host {
+        id: u64,
+        folder: Folder,
+    },
+    StopHosting(u64),
+    /// The link of a share.
     Open(String),
     Thumb(usize),
     /// Fetch a whole picture to look at.
@@ -20,10 +24,21 @@ pub enum ToWorker {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromWorker {
-    Hosting(String),
-    HostFailed(String),
-    Traffic(Traffic),
-    Files(Vec<Entry>),
+    Hosting {
+        id: u64,
+        link: String,
+    },
+    HostFailed {
+        id: u64,
+        reason: String,
+    },
+    /// The time of the share is up.
+    HostEnded(u64),
+    Traffic {
+        id: u64,
+        traffic: Traffic,
+    },
+    Files(Folder),
     /// The share could not be reached.
     Unreachable,
     /// Beside it: a `Blob`, or nothing when there is no preview.

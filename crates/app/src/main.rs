@@ -1,13 +1,65 @@
+mod create;
 mod format;
+mod home;
 mod onboarding;
 mod platform;
+mod profile;
 #[cfg(target_arch = "wasm32")]
 mod receive;
-mod send;
+mod share;
+mod support;
+mod widgets;
 
 use dioxus::prelude::*;
+use platform::State;
+use std::time::Duration;
+use widgets::{Icon, Mark, Symbol};
 
 static CSS: Asset = asset!("/assets/app.css");
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Home,
+    Profile,
+    Support,
+    /// Opened from another page, with a way back to it.
+    Create,
+    Share(u64),
+}
+
+/// The state every page reads, and the page on show.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Ui {
+    pub state: Signal<State>,
+    pages: Signal<Vec<Page>>,
+    pub introducing: Signal<bool>,
+}
+
+impl Ui {
+    pub fn page(self) -> Page {
+        self.pages.read().last().copied().unwrap_or(Page::Home)
+    }
+
+    /// Opens a page on top of this one.
+    pub fn open(self, page: Page) {
+        let mut pages = self.pages;
+        pages.write().push(page);
+        platform::went_forward();
+    }
+
+    /// Puts a page in the place of this one, so that back skips it.
+    pub fn replace(self, page: Page) {
+        let mut pages = self.pages;
+        let mut pages = pages.write();
+        pages.pop();
+        pages.push(page);
+    }
+
+    fn switch(self, tab: Page) {
+        let mut pages = self.pages;
+        pages.set(vec![tab]);
+    }
+}
 
 fn main() {
     dioxus::launch(App);
@@ -15,69 +67,108 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    let mut introducing = use_signal(|| !platform::introduced());
+    let ui = Ui {
+        state: use_signal(platform::state),
+        pages: use_signal(|| vec![Page::Home]),
+        introducing: use_signal(|| !platform::introduced()),
+    };
+    use_context_provider(|| ui);
+    // Shares live outside the interface, because on Android they outlast the window.
+    use_future(move || async move {
+        let (mut state, mut pages) = (ui.state, ui.pages);
+        loop {
+            if state.peek().revision != platform::revision() {
+                state.set(platform::state());
+            }
+            if platform::take_back() && pages.peek().len() > 1 {
+                pages.write().pop();
+            }
+            platform::sleep(Duration::from_millis(100)).await;
+        }
+    });
     rsx! {
         // On the web index.html has the title, and setting it here needs an `eval` the page forbids.
         if cfg!(target_os = "android") {
             document::Title { "TailSend" }
         }
         document::Stylesheet { href: CSS }
-        Screen { on_help: move |_| introducing.set(true) }
+        Screen {}
+    }
+}
+
+#[component]
+fn Screen() -> Element {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(link) = platform::opened_link() {
         // A recipient came for the files, not for a tour of how to send.
-        if introducing() && !is_receiving() {
-            onboarding::Onboarding {
-                on_done: move |_| {
-                    platform::set_introduced();
-                    introducing.set(false);
+        return rsx! {
+            receive::Receive { link: link.url() }
+        };
+    }
+    let ui = use_context::<Ui>();
+    let page = ui.page();
+    rsx! {
+        header { class: "bar",
+            match page {
+                Page::Home | Page::Profile | Page::Support => rsx! {
+                    span { class: "brand",
+                        Mark {}
+                        "TailSend"
+                    }
+                    Tabs { page }
+                },
+                Page::Create | Page::Share(_) => rsx! {
+                    button { class: "quiet back", onclick: move |_| platform::go_back(),
+                        Icon { symbol: Symbol::Back }
+                        "Back"
+                    }
                 },
             }
         }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn is_receiving() -> bool {
-    platform::opened_address().is_some()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn is_receiving() -> bool {
-    false
-}
-
-#[component]
-fn Screen(on_help: EventHandler) -> Element {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(address) = platform::opened_address() {
-        return rsx! {
-            receive::Receive { address }
-        };
-    }
-    rsx! {
-        send::Send { on_help }
-    }
-}
-
-#[component]
-fn Header(children: Element) -> Element {
-    rsx! {
-        header { class: "bar",
-            span { class: "brand",
-                Mark {}
-                "TailSend"
+        main {
+            match page {
+                Page::Home => rsx! {
+                    home::Home {}
+                },
+                Page::Profile => rsx! {
+                    profile::ProfilePage {}
+                },
+                Page::Support => rsx! {
+                    support::Support {}
+                },
+                Page::Create => rsx! {
+                    create::Create {}
+                },
+                Page::Share(id) => rsx! {
+                    share::SharePage { key: "{id}", id }
+                },
             }
-            {children}
+        }
+        if (ui.introducing)() {
+            onboarding::Onboarding {}
         }
     }
 }
 
-/// Two devices and the line between them.
 #[component]
-fn Mark() -> Element {
+fn Tabs(page: Page) -> Element {
+    let ui = use_context::<Ui>();
+    let tabs = [
+        (Page::Home, Symbol::Home, "Home"),
+        (Page::Profile, Symbol::Person, "Profile"),
+        (Page::Support, Symbol::Heart, "Support"),
+    ];
     rsx! {
-        svg { class: "mark", view_box: "0 0 24 24", "aria-hidden": "true",
-            path { d: "M5 17 L17 5 M9 5 H17 V13", fill: "none" }
-            circle { cx: "5", cy: "17", r: "2.4" }
+        nav { class: "tabs", "aria-label": "Pages",
+            for (tab , symbol , name) in tabs {
+                button {
+                    key: "{name}",
+                    "aria-current": if tab == page { "page" },
+                    onclick: move |_| ui.switch(tab),
+                    Icon { symbol }
+                    "{name}"
+                }
+            }
         }
     }
 }

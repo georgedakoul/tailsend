@@ -139,3 +139,15 @@ pub async fn call(object: &JsValue, name: &str) -> Result<JsValue> {
     let promise: Promise = method.call0(object).map_err(error)?.unchecked_into();
     JsFuture::from(promise).await.map_err(error)
 }
+
+pub async fn fetch(url: &str) -> Result<JsValue> {
+    let response: web_sys::Response = JsFuture::from(crate::scope().fetch_with_str(url))
+        .await
+        .map_err(error)?
+        .unchecked_into();
+    if response.ok() {
+        Ok(response.into())
+    } else {
+        Err(Error::other(format!("{url}: HTTP {}", response.status())))
+    }
+}

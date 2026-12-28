@@ -1,0 +1,135 @@
+use crate::platform::{self, Hosting, Share};
+use crate::widgets::{FolderPicture, Icon, Symbol};
+use crate::{Page, Ui, format};
+use dioxus::prelude::*;
+
+#[component]
+pub fn Home() -> Element {
+    let ui = use_context::<Ui>();
+    let state = ui.state.read();
+    if state.shares.is_empty() {
+        return rsx! {
+            Welcome { unfinished: !state.draft.files.is_empty() }
+        };
+    }
+    let count = format::count(state.shares.len(), "open share", "open shares");
+    rsx! {
+        div { class: "row between heading",
+            div {
+                p { class: "muted", "Hi, {state.profile.name}" }
+                h1 { "{count}" }
+            }
+            button { class: "primary", onclick: move |_| ui.open(Page::Create),
+                Icon { symbol: Symbol::Plus }
+                "New share"
+            }
+        }
+        ul { class: "folders",
+            for share in state.shares.iter() {
+                Folder { key: "{share.id}", share: share.clone() }
+            }
+        }
+        p { class: "notice", {platform::KEEP_OPEN} }
+    }
+}
+
+#[component]
+fn Folder(share: Share) -> Element {
+    let ui = use_context::<Ui>();
+    let id = share.id;
+    let first = share.files.iter().find_map(|file| file.preview.clone());
+    let cover = share.cover.clone().or(first).as_deref().map(str::to_owned);
+    let files = format::count(share.files.len(), "file", "files");
+    rsx! {
+        li {
+            button { class: "folder-card", onclick: move |_| ui.open(Page::Share(id)),
+                FolderPicture { src: cover }
+                span { class: "name title", "{share.name}" }
+                span { class: "muted", "{files}, {format::size(share.size())}" }
+                span { class: "muted state",
+                    match share.hosting {
+                        Hosting::Opening => rsx! { "Opening…" },
+                        Hosting::Failed(_) => rsx! {
+                            i { class: "dot bad" }
+                            "Could not open"
+                        },
+                        Hosting::Open(_) => rsx! {
+                            i { class: "dot" }
+                            if share.traffic.guests > 0 {
+                                {format::count(share.traffic.guests, "person here", "people here")}
+                            } else if let Some(ends) = share.ends {
+                                {format::time_left(ends, platform::now_ms())}
+                            } else {
+                                "Open"
+                            }
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Welcome(unfinished: bool) -> Element {
+    let ui = use_context::<Ui>();
+    let points = [
+        (
+            Symbol::Upload,
+            "Any size",
+            "Long videos, whole albums, full quality. Nothing is compressed.",
+        ),
+        (
+            Symbol::Lock,
+            "Straight from you",
+            "Files stay on this device and travel end-to-end encrypted.",
+        ),
+        (
+            Symbol::People,
+            "One short link",
+            "People open it in their browser. They install nothing.",
+        ),
+    ];
+    rsx! {
+        section { class: "hero",
+            h1 { "Send files of any size" }
+            p { class: "lead",
+                "Put them in a folder, send the link, and close it whenever you like."
+            }
+            div { class: "row",
+                button { class: "primary big", onclick: move |_| ui.open(Page::Create),
+                    Icon { symbol: Symbol::Plus }
+                    if unfinished { "Continue your share" } else { "New share" }
+                }
+                button {
+                    class: "quiet",
+                    onclick: move |_| {
+                        let mut introducing = ui.introducing;
+                        introducing.set(true);
+                    },
+                    "How it works"
+                }
+            }
+        }
+        ul { class: "points",
+            for (symbol , title , text) in points {
+                li { key: "{title}",
+                    Icon { symbol }
+                    h2 { "{title}" }
+                    p { class: "muted", "{text}" }
+                }
+            }
+        }
+        if cfg!(target_arch = "wasm32") {
+            button {
+                class: "link-row",
+                onclick: move |_| platform::open_page(crate::support::ANDROID_APP),
+                span {
+                    b { "On Android?" }
+                    " Get the app, and shares stay open while your phone is locked."
+                }
+                span { class: "go", "Get the app" }
+            }
+        }
+    }
+}

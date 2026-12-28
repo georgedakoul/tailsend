@@ -8,9 +8,7 @@ pub fn safe_name(name: &str) -> String {
         .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            // Invisible direction marks can disguise `exe.jpg` as `gpj.exe`.
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '_',
-            c if c.is_control() => '_',
+            c if is_invisible(c) => '_',
             c => c,
         })
         .collect();
@@ -21,6 +19,28 @@ pub fn safe_name(name: &str) -> String {
     let (stem, extension) = split(cleaned);
     let extension = truncate(extension, 20);
     format!("{}{extension}", truncate(stem, MAX_BYTES - extension.len()))
+}
+
+/// Direction marks count too, because they can disguise `exe.jpg` as `gpj.exe`.
+fn is_invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// A person's or folder's name as the other side wrote it, made fit to show on one line.
+pub fn display_name(name: &str) -> String {
+    let visible: String = name.chars().filter(|c| !is_invisible(*c)).collect();
+    visible.trim().chars().take(60).collect()
+}
+
+/// An image address for a base64 JPEG from the other side, unless it is something else.
+pub fn picture_url(base64: &str) -> Option<String> {
+    let valid = !base64.is_empty()
+        && base64.len() < 1 << 20
+        && base64
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+    valid.then(|| format!("data:image/jpeg;base64,{base64}"))
 }
 
 /// `photo.jpg` becomes `photo (2).jpg`.
@@ -78,6 +98,20 @@ mod tests {
         let long = safe_name(&format!("{}.mp4", "ώ".repeat(500)));
         assert!(long.len() <= MAX_BYTES && long.ends_with(".mp4"));
         assert!(safe_name(&format!("a.{}", "x".repeat(900))).len() <= MAX_BYTES);
+    }
+
+    #[test]
+    fn shown_text_is_one_short_visible_line() {
+        assert_eq!(display_name("  Καλοκαίρι\n\u{202e}2026 "), "Καλοκαίρι2026");
+        assert_eq!(display_name(&"ώ".repeat(500)).chars().count(), 60);
+        assert_eq!(display_name("\u{202e}\n"), "");
+        assert_eq!(
+            picture_url("/9j/4A==").unwrap(),
+            "data:image/jpeg;base64,/9j/4A=="
+        );
+        for bad in ["", "x\" onerror=", "a,b"] {
+            assert_eq!(picture_url(bad), None);
+        }
     }
 
     #[test]

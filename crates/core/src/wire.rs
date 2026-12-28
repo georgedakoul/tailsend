@@ -15,13 +15,38 @@ pub trait Conn {
 
 /// The files a host offers to one connection.
 pub trait Source {
-    fn entries(&self) -> Vec<Entry>;
+    fn folder(&self) -> Folder;
     fn size(&self, id: usize) -> Option<u64>;
     async fn read_at(&self, id: usize, offset: u64, len: usize) -> Result<Vec<u8>>;
     /// A small JPEG, when the file has a picture to show.
     async fn thumb(&self, id: usize) -> Option<Vec<u8>>;
     /// Called as file bytes leave, for the host's counter.
     fn sent(&self, bytes: u64);
+}
+
+/// Everything a recipient sees before asking for a file. The parts that arrived after the first
+/// version may be missing, because the other side may still run it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub files: Vec<Entry>,
+    #[serde(default)]
+    pub name: String,
+    /// A small base64 JPEG.
+    #[serde(default)]
+    pub cover: Option<String>,
+    #[serde(default)]
+    pub sender: Option<Person>,
+    /// When the share closes by itself, in milliseconds since 1970.
+    #[serde(default)]
+    pub ends: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub name: String,
+    /// A small base64 JPEG.
+    #[serde(default)]
+    pub photo: Option<String>,
 }
 
 /// One offered file. Its position in the manifest is its id.
@@ -43,9 +68,7 @@ pub enum Request {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Reply {
-    Files {
-        files: Vec<Entry>,
-    },
+    Files(Folder),
     /// `len` raw bytes follow.
     Data {
         len: u64,
@@ -59,8 +82,7 @@ pub async fn serve<C: Conn, S: Source>(conn: C, source: &S) -> Result<()> {
     while let Some(request) = wire.receive::<Request>(MAX_REQUEST).await? {
         match request {
             Request::List => {
-                let files = source.entries();
-                wire.send(&Reply::Files { files }).await?;
+                wire.send(&Reply::Files(source.folder())).await?;
             }
             Request::Thumb { id } => match source.thumb(id).await {
                 Some(jpeg) if jpeg.len() as u64 <= MAX_THUMB => {
@@ -110,9 +132,9 @@ impl<C: Conn> Client<C> {
         }
     }
 
-    pub async fn list(&mut self) -> Result<Vec<Entry>> {
+    pub async fn list(&mut self) -> Result<Folder> {
         match self.ask(&Request::List).await? {
-            Reply::Files { files } => Ok(files),
+            Reply::Files(folder) => Ok(folder),
             _ => Err(invalid("unexpected reply")),
         }
     }
@@ -255,19 +277,20 @@ mod tests {
         overstate: u64,
     }
     impl Source for Files {
-        fn entries(&self) -> Vec<Entry> {
-            self.files
-                .iter()
-                .enumerate()
-                .map(|(id, data)| Entry {
-                    name: format!("{id}.bin"),
-                    size: data.len() as u64 + self.overstate,
-                    mime: "image/png".into(),
-                })
-                .collect()
+        fn folder(&self) -> Folder {
+            let files = self.files.iter().enumerate().map(|(id, data)| Entry {
+                name: format!("{id}.bin"),
+                size: data.len() as u64 + self.overstate,
+                mime: "image/png".into(),
+            });
+            Folder {
+                files: files.collect(),
+                name: "Test".into(),
+                ..Default::default()
+            }
         }
         fn size(&self, id: usize) -> Option<u64> {
-            self.entries().get(id).map(|entry| entry.size)
+            self.folder().files.get(id).map(|entry| entry.size)
         }
         async fn read_at(&self, id: usize, offset: u64, len: usize) -> Result<Vec<u8>> {
             let data = &self.files[id][(offset as usize).min(self.files[id].len())..];
@@ -304,7 +327,8 @@ mod tests {
         let (host, guest) = pipes();
         let guest = async {
             let mut client = Client::new(guest);
-            let files = client.list().await.unwrap();
+            let Folder { files, name, .. } = client.list().await.unwrap();
+            assert_eq!(name, "Test");
             assert_eq!((files.len(), files[0].size), (2, 200_000));
             assert_eq!(client.thumb(0).await.unwrap().unwrap(), b"jpeg");
             assert_eq!(client.thumb(1).await.unwrap(), None);
@@ -319,7 +343,7 @@ mod tests {
             // Refusals leave the connection usable.
             assert!(client.file(0, 200_001).await.is_err());
             assert!(client.file(7, 0).await.is_err());
-            assert_eq!(client.list().await.unwrap().len(), 2);
+            assert_eq!(client.list().await.unwrap().files.len(), 2);
         };
         let (served, ()) = tokio::join!(serve(host, &source), guest);
         served.unwrap();
@@ -334,6 +358,18 @@ mod tests {
         let mut client = Client::new(guest);
         let (served, received) = tokio::join!(serve(host, &source), collect(&mut client, 0, 0));
         assert!(served.is_err() && received.is_err());
+    }
+
+    #[test]
+    fn a_first_version_host_is_understood() {
+        let old = r#"{"kind":"files","files":[{"name":"a","size":1,"mime":""}]}"#;
+        let Reply::Files(folder) = serde_json::from_str(old).unwrap() else {
+            panic!("expected files");
+        };
+        assert_eq!(
+            (folder.files.len(), folder.sender, folder.ends),
+            (1, None, None)
+        );
     }
 
     #[tokio::test]

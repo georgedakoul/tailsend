@@ -5,9 +5,11 @@
 mod guest;
 mod host;
 mod js;
+mod links;
 mod sink;
 
 use js_sys::Array;
+use std::collections::HashMap;
 use tailsend_core::bridge::{FromWorker, ToWorker};
 use wasm_bindgen::prelude::*;
 use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
@@ -32,7 +34,7 @@ fn post(message: &FromWorker, beside: Option<&JsValue>) {
 
 #[wasm_bindgen]
 pub fn run() {
-    let mut host = None;
+    let mut hosts = HashMap::new();
     let mut guest = None;
     let receive = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
         let parts: Array = event.data().unchecked_into();
@@ -41,11 +43,13 @@ pub fn run() {
             return;
         };
         match message {
-            ToWorker::Host(entries) => {
-                drop(host.replace(host::Host::start(entries, parts.iter().collect())));
+            ToWorker::Host { id, folder } => {
+                hosts.insert(id, host::Host::start(id, folder, parts.iter().collect()));
             }
-            ToWorker::StopHosting => drop(host.take()),
-            ToWorker::Open(address) => guest = Some(guest::Guest::open(address)),
+            ToWorker::StopHosting(id) => {
+                hosts.remove(&id);
+            }
+            ToWorker::Open(link) => guest = Some(guest::Guest::open(link)),
             other => {
                 if let Some(guest) = &guest {
                     guest.handle(other, parts.iter().next());

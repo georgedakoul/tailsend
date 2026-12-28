@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import assert from "node:assert/strict";
+import site from "../site/worker.js";
 
 const { chromium, webkit, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? "playwright-core");
 const [shots, megabytes = "8"] = process.argv.slice(2);
@@ -21,10 +22,34 @@ for (const line of readFileSync("dist/_headers", "utf8").split("\n")) {
   if (match) headers[match[1]] = match[2];
 }
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
-const server = createServer((request, response) => {
+const records = new Map();
+const limiter = { limit: async () => ({ success: true }) };
+const env = {
+  READS: limiter,
+  WRITES: limiter,
+  LINKS: {
+    get: async (id) => records.get(id)?.value ?? null,
+    getWithMetadata: async (id) => ({ metadata: records.get(id)?.metadata ?? null }),
+    put: async (id, value, { metadata }) => void records.set(id, { value, metadata }),
+    delete: async (id) => void records.delete(id),
+  },
+};
+let storageWorks = true;
+// Lets the test move the worker's clock, because a share lasts a day at least.
+const clock = `const now = Date.now; let skew = 0; Date.now = () => now() + skew;
+new BroadcastChannel("clock").onmessage = (event) => { skew = event.data; };\n`;
+const server = createServer(async (request, response) => {
   const path = new URL(request.url, "http://x").pathname;
+  if (path.startsWith("/api/")) {
+    if (!storageWorks) return response.writeHead(500).end();
+    const chunks = await Array.fromAsync(request);
+    const body = chunks.length ? Buffer.concat(chunks) : undefined;
+    const answer = await site.fetch(new Request(`http://x${path}`, { method: request.method, headers: request.headers, body }), env);
+    return response.writeHead(answer.status).end(Buffer.from(await answer.arrayBuffer()));
+  }
   try {
-    const body = readFileSync(join("dist", path === "/" ? "index.html" : path));
+    let body = readFileSync(join("dist", path === "/" ? "index.html" : path));
+    if (path === "/net/worker.js") body = clock + body;
     response.writeHead(200, { ...headers, "Content-Type": types[extname(path || "/")] ?? "text/html" }).end(body);
   } catch {
     response.writeHead(404).end();
@@ -57,8 +82,16 @@ await host.getByRole("button", { name: "Next" }).click();
 await shot(host, "intro");
 await host.getByRole("button", { name: "Next" }).click();
 await shot(host, "intro");
+await host.getByRole("button", { name: "Next" }).click();
+await host.getByLabel("Your name").fill("Μαρία");
+await shot(host, "intro-name");
 await host.getByRole("button", { name: "Get started" }).click();
-await shot(host, "empty");
+await shot(host, "home-empty");
+await host.getByRole("button", { name: "Support", exact: true }).click();
+await host.getByRole("button", { name: "Support me on GitHub" }).waitFor();
+await shot(host, "support");
+await host.getByRole("button", { name: "Home", exact: true }).click();
+await host.getByRole("button", { name: "New share" }).click();
 
 // Pictures drawn by the browser, so that previews have something to decode.
 const pictures = await host.evaluate(() =>
@@ -85,20 +118,31 @@ const chooser = host.waitForEvent("filechooser");
 await host.getByRole("button", { name: "Choose files" }).click();
 await (await chooser).setFiles(Object.keys(files).map((name) => join(folder, name)));
 await host.getByText("5 files").waitFor();
-await shot(host, "chosen");
+await host.getByLabel("Name").fill("Νάξος 2026");
+await host.getByRole("radio", { name: "3 days" }).check();
+const cover = host.waitForEvent("filechooser");
+await host.getByRole("button", { name: "Choose a folder picture" }).click();
+await (await cover).setFiles(join(folder, "Portrait.jpg"));
+await host.getByText("Remove the picture").waitFor();
+await shot(host, "create");
 await host.getByRole("button", { name: "Create link" }).click();
 await host.getByText("Your share is open").waitFor({ timeout: 30_000 });
+await host.getByText("3 days left").waitFor();
 await shot(host, "open");
 await host.getByRole("button", { name: "Copy link" }).click();
 const link = await host.evaluate(() => navigator.clipboard.readText());
-assert.match(link, /^https:\/\/tailsend\.koulouris\.dev\/#tc[\w-]{40,}$/);
+assert.match(link, /^https:\/\/tailsend\.koulouris\.dev\/#[1-9A-HJ-NP-Za-km-z]{10}$/);
 
 const guest = await open(origin + "/" + new URL(link).hash, phone);
 await guest.getByRole("heading", { name: "5 files" }).waitFor({ timeout: 40_000 });
 await guest.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 30_000 });
 await shot(guest, "received");
 assert.equal(await guest.getByText("Choose anything").count(), 0, "a recipient sees no tour");
-await host.getByText("1 person").waitFor();
+await guest.getByRole("heading", { name: "Νάξος 2026" }).waitFor();
+await guest.getByText("Μαρία").waitFor();
+await guest.getByText("3 days left").waitFor();
+assert.equal(await guest.locator(".title-row .folder img").evaluate((image) => image.decode().then(() => image.naturalWidth)), 360);
+await host.getByText("1 person", { exact: true }).waitFor();
 
 await guest.getByRole("button", { name: "View Portrait.jpg" }).click();
 await guest.locator(".stage .spinner").waitFor({ state: "detached", timeout: 30_000 });
@@ -159,12 +203,48 @@ await shot(desktop, "desktop");
 
 if (process.env.WEBKIT) await iphone();
 
+// A second share runs beside the first, and works without the site's storage through a long link.
+storageWorks = false;
+await host.getByRole("button", { name: "Back" }).click();
+await host.getByRole("button", { name: "New share" }).click();
+const more = host.waitForEvent("filechooser");
+await host.getByRole("button", { name: "Choose files" }).click();
+await (await more).setFiles(join(folder, "Sunset.jpg"));
+await host.getByRole("radio", { name: "1 day", exact: true }).check();
+await host.getByRole("button", { name: "Create link" }).click();
+const long = await host.locator(".link").innerText({ timeout: 40_000 });
+assert.match(long, /#tc[\w-]{40,}$/);
+storageWorks = true;
+await host.goBack();
+await host.getByRole("heading", { name: "2 open shares" }).waitFor();
+await shot(host, "home");
+const second = await open(`${origin}/${long.slice(long.indexOf("#"))}`, phone);
+await second.getByRole("heading", { name: "Photos" }).waitFor({ timeout: 40_000 });
+
+// A day later the second share closes by itself, and the first one stays.
+await host.evaluate(() => new BroadcastChannel("clock").postMessage(25 * 3_600_000));
+await host.getByRole("heading", { name: "1 open share" }).waitFor();
+await host.getByRole("button", { name: /Νάξος/ }).click();
+
+assert.equal(records.size, 1);
 await host.getByRole("button", { name: "Stop sharing" }).click();
 await host.getByRole("button", { name: "Close the link" }).click();
-await host.getByRole("button", { name: "Create link" }).waitFor();
+await host.getByRole("heading", { name: "Send files of any size" }).waitFor();
 const late = await open(origin + "/" + new URL(link).hash, phone);
 await late.getByText("This share is not open").waitFor({ timeout: 40_000 });
 await shot(late, "closed");
+assert.equal(records.size, 0, "a stopped share leaves no record");
+
+await host.getByRole("button", { name: "Profile", exact: true }).click();
+const photo = host.waitForEvent("filechooser");
+await host.getByRole("button", { name: "Choose your photo" }).click();
+await (await photo).setFiles(join(folder, "Sunset.jpg"));
+await host.locator(".photo img").waitFor();
+await shot(host, "profile");
+await host.reload();
+await host.getByRole("button", { name: "Profile", exact: true }).click();
+await host.locator(".photo img").waitFor();
+assert.equal(await host.getByLabel("Your name").inputValue(), "Μαρία", "the profile is remembered");
 
 async function iphone() {
   const safari = await webkit.launch();
@@ -198,14 +278,15 @@ async function iphone() {
   await sender.getByRole("button", { name: "Next" }).click();
   await sender.getByText("Add to Home Screen").waitFor();
   await shot(sender, "iphone-intro");
-  await sender.getByRole("button", { name: "Get started" }).click();
+  await sender.getByRole("button", { name: "Skip" }).click();
+  await sender.getByRole("button", { name: "New share" }).click();
   const chooser = sender.waitForEvent("filechooser");
   await sender.getByRole("button", { name: "Choose files" }).click();
   await (await chooser).setFiles(join(folder, "Portrait.jpg"));
   await sender.getByRole("button", { name: "Create link" }).click();
   const shown = await sender.locator(".link").innerText({ timeout: 40_000 });
   await shot(sender, "iphone-open");
-  const friend = await open(origin + "/" + new URL(shown).hash, { width: 390, height: 844 });
+  const friend = await open(origin + "/" + shown.slice(shown.indexOf("#")), { width: 390, height: 844 });
   await friend.waitForFunction(() => document.querySelectorAll(".preview img").length === 1, null, { timeout: 60_000 });
   const save = friend.waitForEvent("download");
   await friend.getByRole("button", { name: "Downloads" }).click();
@@ -214,7 +295,7 @@ async function iphone() {
   console.log("iphone ok");
 }
 
-const unexpected = errors.filter((text) => !/ERR_INTERNET_DISCONNECTED|WebSocket/.test(text));
+const unexpected = errors.filter((text) => !/ERR_INTERNET_DISCONNECTED|WebSocket|status of (404|500)/.test(text));
 assert.deepEqual(unexpected, []);
 console.log("ok");
 await browser.close();

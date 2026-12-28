@@ -1,4 +1,5 @@
 use crate::js::{Directory, TailcatConn};
+use crate::links::Finder;
 use crate::post;
 use crate::sink::{Sink, blob, sweep};
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -9,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::io::{Error, ErrorKind, Result};
 use std::rc::Rc;
 use tailsend_core::bridge::{FromWorker, ToWorker};
-use tailsend_core::{Client, Entry};
+use tailsend_core::{Client, Entry, Link};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -17,7 +18,7 @@ const ATTEMPTS: u32 = 5;
 const REPORT_EVERY_MS: f64 = 150.0;
 
 struct Visit {
-    address: String,
+    finder: Finder,
     entries: RefCell<Vec<Entry>>,
     /// Counts saves, so that a cancelled one can notice it is no longer current.
     save: Cell<u32>,
@@ -31,9 +32,11 @@ pub struct Guest {
 }
 
 impl Guest {
-    pub fn open(address: String) -> Self {
+    pub fn open(link: String) -> Self {
+        // The page only opens links it could read, so the fallback is never reached.
+        let link = Link::parse(&link).unwrap_or(Link::Address(link));
         let visit = Rc::new(Visit {
-            address,
+            finder: Finder::new(&link),
             entries: RefCell::default(),
             save: Cell::new(0),
         });
@@ -64,22 +67,23 @@ impl Guest {
     }
 }
 
-async fn connect(address: &str) -> Result<Client<TailcatConn>> {
-    TailcatConn::dial(address).await.map(Client::new)
+async fn connect(visit: &Visit) -> Result<Client<TailcatConn>> {
+    let address = visit.finder.address().await?;
+    TailcatConn::dial(&address).await.map(Client::new)
 }
 
 async fn browsing(visit: Rc<Visit>, mut requests: UnboundedReceiver<ToWorker>) {
     let first = async {
-        let mut client = connect(&visit.address).await?;
-        let files = client.list().await?;
-        Ok::<_, Error>((client, files))
+        let mut client = connect(&visit).await?;
+        let folder = client.list().await?;
+        Ok::<_, Error>((client, folder))
     };
-    let Ok((client, files)) = first.await else {
+    let Ok((client, folder)) = first.await else {
         post(&FromWorker::Unreachable, None);
         return;
     };
-    visit.entries.replace(files.clone());
-    post(&FromWorker::Files(files), None);
+    visit.entries.replace(folder.files.clone());
+    post(&FromWorker::Files(folder), None);
 
     let mut client = Some(client);
     while let Some(request) = requests.next().await {
@@ -105,7 +109,7 @@ async fn browse(
     request: &ToWorker,
 ) -> Result<Option<JsValue>> {
     if slot.is_none() {
-        let mut client = connect(&visit.address).await?;
+        let mut client = connect(visit).await?;
         // Listing is what makes the host count this connection as a guest.
         client.list().await?;
         *slot = Some(client);
@@ -225,7 +229,7 @@ impl Transfer<'_> {
         sink: &mut Sink,
     ) -> std::result::Result<(), Stop> {
         if slot.is_none() {
-            let client = connect(&self.visit.address).await;
+            let client = connect(self.visit).await;
             *slot = Some(client.map_err(|_| Stop::Retry)?);
         }
         let client = slot.as_mut().expect("connected above");

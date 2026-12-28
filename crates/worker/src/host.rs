@@ -1,4 +1,5 @@
 use crate::js::{self, RawConn, TailcatConn};
+use crate::links::ShortLink;
 use crate::post;
 use futures_util::future::select_ok;
 use gloo_timers::future::TimeoutFuture;
@@ -7,15 +8,18 @@ use std::cell::{Cell, RefCell};
 use std::io::{Error, Result};
 use std::rc::Rc;
 use tailsend_core::bridge::{FromWorker, Traffic};
-use tailsend_core::{Entry, Source, serve};
+use tailsend_core::{Folder, Link, Source, serve};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Blob, File, ImageBitmap, OffscreenCanvas, OffscreenCanvasRenderingContext2d};
 
 const THUMB_SIDE: f64 = 480.0;
 
+const RENEW_LINK_MS: f64 = 12.0 * 3_600_000.0;
+
 struct Share {
-    entries: Vec<Entry>,
+    id: u64,
+    folder: Folder,
     files: Vec<File>,
     traffic: Cell<Traffic>,
     stopped: Cell<bool>,
@@ -26,25 +30,16 @@ struct Share {
 pub struct Host(Rc<Share>);
 
 impl Host {
-    pub fn start(entries: Vec<Entry>, files: Vec<JsValue>) -> Self {
+    pub fn start(id: u64, folder: Folder, files: Vec<JsValue>) -> Self {
         let share = Rc::new(Share {
-            entries,
+            id,
+            folder,
             files: files.into_iter().map(JsCast::unchecked_into).collect(),
             traffic: Cell::default(),
             stopped: Cell::new(false),
             listener: RefCell::default(),
         });
-        let opening = share.clone();
-        spawn_local(async move {
-            match open(&opening).await {
-                Ok(address) if !opening.stopped.get() => {
-                    post(&FromWorker::Hosting(address), None);
-                    report(&opening).await;
-                }
-                Ok(_) => close(&opening),
-                Err(error) => post(&FromWorker::HostFailed(error.to_string()), None),
-            }
-        });
+        spawn_local(run(share.clone()));
         Self(share)
     }
 }
@@ -53,6 +48,31 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.0.stopped.set(true);
         close(&self.0);
+    }
+}
+
+async fn run(share: Rc<Share>) {
+    let id = share.id;
+    let address = match open(&share).await {
+        Ok(address) => address,
+        Err(error) => {
+            let reason = error.to_string();
+            return post(&FromWorker::HostFailed { id, reason }, None);
+        }
+    };
+    let short = ShortLink::new();
+    // The long link carries the address itself, so sharing works even without the site's storage.
+    let short = short.publish(&address).await.ok().map(|()| short);
+    if !share.stopped.get() {
+        let link = short.as_ref().map(ShortLink::link);
+        let link = link.unwrap_or(Link::Address(address.clone())).url();
+        post(&FromWorker::Hosting { id, link }, None);
+        watch(&share, &address, short.as_ref()).await;
+    }
+    close(&share);
+    if let Some(short) = short {
+        // Left alone, the record expires by itself.
+        let _ = short.remove().await;
     }
 }
 
@@ -94,7 +114,7 @@ async fn open(share: &Rc<Share>) -> Result<String> {
 
 /// Upstream takes the first relay of the map it is given, so it is given only the fastest one.
 async fn nearest_relay() -> Result<String> {
-    let map = fetch(js::RELAY_MAP).await?;
+    let map = js::fetch(js::RELAY_MAP).await?;
     let map = js::call(&map, "text")
         .await?
         .as_string()
@@ -105,7 +125,9 @@ async fn nearest_relay() -> Result<String> {
         let host = region["Nodes"][0]["HostName"].as_str()?;
         let probe = format!("https://{host}/derp/latency-check");
         let only = serde_json::json!({ "Regions": { id: region } }).to_string();
-        Some(Box::pin(async move { fetch(&probe).await.map(|_| only) }))
+        Some(Box::pin(
+            async move { js::fetch(&probe).await.map(|_| only) },
+        ))
     });
     let races: Vec<_> = races.collect();
     if races.is_empty() {
@@ -116,25 +138,27 @@ async fn nearest_relay() -> Result<String> {
     web_sys::Url::create_object_url_with_blob(&blob).map_err(js::error)
 }
 
-async fn fetch(url: &str) -> Result<JsValue> {
-    let response: web_sys::Response = JsFuture::from(crate::scope().fetch_with_str(url))
-        .await
-        .map_err(js::error)?
-        .unchecked_into();
-    if response.ok() {
-        Ok(response.into())
-    } else {
-        Err(Error::other(format!("{url}: HTTP {}", response.status())))
-    }
-}
-
-async fn report(share: &Share) {
+/// Reports traffic and keeps the link alive until the share is stopped or its time is up.
+async fn watch(share: &Share, address: &str, short: Option<&ShortLink>) {
+    let id = share.id;
     let mut last = Traffic::default();
+    let mut renewed = js_sys::Date::now();
     while !share.stopped.get() {
-        let now = share.traffic.get();
-        if now != last {
-            post(&FromWorker::Traffic(now), None);
-            last = now;
+        let now = js_sys::Date::now();
+        if share.folder.ends.is_some_and(|ends| now >= ends as f64) {
+            return post(&FromWorker::HostEnded(id), None);
+        }
+        let traffic = share.traffic.get();
+        if traffic != last {
+            post(&FromWorker::Traffic { id, traffic }, None);
+            last = traffic;
+        }
+        if let Some(short) = short
+            && now - renewed > RENEW_LINK_MS
+        {
+            // A failure is tried again after a minute, long before the record expires.
+            let done = short.publish(address).await.is_ok();
+            renewed = if done { now } else { renewed + 60_000.0 };
         }
         TimeoutFuture::new(500).await;
     }
@@ -164,15 +188,15 @@ impl Drop for Visit {
 }
 
 impl Source for Visit {
-    fn entries(&self) -> Vec<Entry> {
+    fn folder(&self) -> Folder {
         if !self.listed.replace(true) {
             self.update(|traffic| traffic.guests += 1);
         }
-        self.share.entries.clone()
+        self.share.folder.clone()
     }
 
     fn size(&self, id: usize) -> Option<u64> {
-        self.share.entries.get(id).map(|entry| entry.size)
+        self.share.folder.files.get(id).map(|entry| entry.size)
     }
 
     async fn read_at(&self, id: usize, offset: u64, len: usize) -> Result<Vec<u8>> {
@@ -187,7 +211,7 @@ impl Source for Visit {
     }
 
     async fn thumb(&self, id: usize) -> Option<Vec<u8>> {
-        let entry = self.share.entries.get(id)?;
+        let entry = self.share.folder.files.get(id)?;
         // shortcut: videos get no preview from a browser host, because a worker cannot decode a
         // frame. Ask the page to draw one when that is missed.
         if !entry.mime.starts_with("image/") {

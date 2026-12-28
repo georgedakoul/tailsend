@@ -1,0 +1,79 @@
+use crate::platform::{self, Slot};
+use crate::widgets::{Avatar, Icon, Symbol};
+use crate::{Ui, support};
+use dioxus::prelude::*;
+
+#[component]
+pub fn ProfilePage() -> Element {
+    let ui = use_context::<Ui>();
+    let profile = ui.state.read().profile.clone();
+    rsx! {
+        section { class: "profile",
+            PhotoButton {}
+            NameField {}
+            if profile.photo.is_some() {
+                button { class: "quiet small", onclick: move |_| platform::clear_picture(Slot::Photo), "Remove the photo" }
+            }
+            p { class: "notice",
+                "People who open your links see this name and photo. It is kept only on this device."
+            }
+        }
+        ul { class: "rows",
+            li {
+                button {
+                    class: "link-row",
+                    onclick: move |_| {
+                        let mut introducing = ui.introducing;
+                        introducing.set(true);
+                    },
+                    "How it works"
+                }
+            }
+            li {
+                button { class: "link-row", onclick: move |_| platform::open_page(support::SOURCE), "Source code and privacy" }
+            }
+        }
+        p { class: "muted centered", "TailSend {env!(\"CARGO_PKG_VERSION\")}" }
+    }
+}
+
+#[component]
+pub fn PhotoButton() -> Element {
+    let profile = use_context::<Ui>().state.read().profile.clone();
+    rsx! {
+        button {
+            class: "cover photo",
+            "aria-label": "Choose your photo",
+            onclick: move |_| platform::pick_picture(Slot::Photo),
+            Avatar { name: profile.name.clone(), photo: profile.photo.as_deref().map(str::to_owned) }
+            span { class: "badge",
+                Icon { symbol: Symbol::Camera }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn NameField() -> Element {
+    let ui = use_context::<Ui>();
+    // The field keeps its own text, so that clearing it to type a new name is not fought.
+    let mut text = use_signal(|| ui.state.peek().profile.name.clone());
+    rsx! {
+        div { class: "fields",
+            label { r#for: "my-name", "Your name" }
+            input {
+                id: "my-name",
+                maxlength: "40",
+                autocomplete: "name",
+                value: "{text}",
+                oninput: move |event| {
+                    text.set(event.value());
+                    let name = tailsend_core::display_name(&event.value());
+                    if !name.is_empty() {
+                        platform::set_name(&name);
+                    }
+                },
+            }
+        }
+    }
+}

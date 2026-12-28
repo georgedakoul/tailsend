@@ -1,47 +1,66 @@
-use crate::platform;
+use crate::profile::{NameField, PhotoButton};
+use crate::{Ui, platform};
 use dioxus::prelude::*;
 
+const STEPS: [(&str, &str); 4] = [
+    (
+        "Choose anything",
+        "Photos, videos, documents. Full quality, with no limit on size. Nothing is uploaded, your files stay on this device.",
+    ),
+    (
+        "Send one link",
+        "Share it in any chat or show the QR code. People open it in their browser and save what they want. They install nothing.",
+    ),
+    ("Keep it open", platform::KEEP_OPEN),
+    (
+        "Say who you are",
+        "People who open your links see this name and photo. You can change them later in Profile.",
+    ),
+];
+
 #[component]
-pub fn Onboarding(on_done: EventHandler) -> Element {
+pub fn Onboarding() -> Element {
+    let ui = use_context::<Ui>();
     let mut step = use_signal(|| 0);
-    let steps = [
-        (
-            "Choose anything",
-            "Photos, videos, documents. Full quality, with no limit on size. Nothing is uploaded, your files stay on this device.",
-        ),
-        (
-            "Send one link",
-            "Share it in any chat or show the QR code. People open it in their browser and save what they want. They install nothing.",
-        ),
-        ("Keep it open", platform::KEEP_OPEN),
-    ];
-    let (title, text) = steps[step()];
-    let last = step() == steps.len() - 1;
+    let done = move || {
+        let mut introducing = ui.introducing;
+        platform::set_introduced();
+        introducing.set(false);
+    };
+    let (title, text) = STEPS[step()];
+    let last = step() == STEPS.len() - 1;
     rsx! {
         div { class: "intro", role: "dialog", "aria-modal": "true", "aria-labelledby": "intro-title",
-            button { class: "quiet skip", onclick: move |_| on_done.call(()), "Skip" }
+            button { class: "quiet skip", onclick: move |_| done(), "Skip" }
             div { class: "intro-body",
-                Picture { step: step() }
+                if last {
+                    PhotoButton {}
+                } else {
+                    Picture { step: step() }
+                }
                 div { "aria-live": "polite",
                     h1 { id: "intro-title", "{title}" }
                     p { class: "lead", "{text}" }
-                    if last && platform::can_install() {
+                    if step() == 2 && platform::can_install() {
                         p { class: "tip",
                             "To keep TailSend as an app, tap the Share button in Safari, then Add to Home Screen."
                         }
                     }
                 }
+                if last {
+                    NameField {}
+                }
             }
             div { class: "intro-foot",
-                div { class: "dots", "aria-label": "Step {step() + 1} of {steps.len()}", role: "img",
-                    for n in 0..steps.len() {
+                div { class: "dots", "aria-label": "Step {step() + 1} of {STEPS.len()}", role: "img",
+                    for n in 0..STEPS.len() {
                         i { key: "{n}", class: if n == step() { "on" } }
                     }
                 }
                 button {
                     class: "primary",
                     autofocus: true,
-                    onclick: move |_| if last { on_done.call(()) } else { step += 1 },
+                    onclick: move |_| if last { done() } else { step += 1 },
                     if last { "Get started" } else { "Next" }
                 }
             }

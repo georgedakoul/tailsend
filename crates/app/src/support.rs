@@ -1,0 +1,33 @@
+use crate::platform;
+use crate::widgets::{Icon, Symbol};
+use dioxus::prelude::*;
+
+pub const SOURCE: &str = "https://github.com/georgedakoul/tailsend";
+pub const ANDROID_APP: &str =
+    "https://github.com/georgedakoul/tailsend/releases/latest/download/tailsend.apk";
+const SPONSOR: &str = "https://github.com/sponsors/georgedakoul";
+const REPORT: &str = "https://github.com/georgedakoul/tailsend/issues/new";
+
+#[component]
+pub fn Support() -> Element {
+    rsx! {
+        section { class: "hero support",
+            span { class: "heart",
+                Icon { symbol: Symbol::Heart }
+            }
+            h1 { "Support TailSend" }
+            p { class: "lead",
+                "TailSend is free, has no ads and keeps nothing about you. I build it in my own time. If it saves you some, you can help keep it going."
+            }
+            button { class: "primary big", onclick: move |_| platform::open_page(SPONSOR), "Support me on GitHub" }
+        }
+        ul { class: "rows",
+            li {
+                button { class: "link-row", onclick: move |_| platform::open_page(SOURCE), "Star the project on GitHub" }
+            }
+            li {
+                button { class: "link-row", onclick: move |_| platform::open_page(REPORT), "Report a problem or suggest an idea" }
+            }
+        }
+    }
+}

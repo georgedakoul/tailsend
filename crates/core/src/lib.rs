@@ -9,9 +9,9 @@ mod link;
 mod names;
 mod wire;
 
-pub use link::{address_from_link, share_link};
-pub use names::{numbered, safe_name, unique_names};
-pub use wire::{Client, Conn, Entry, Reply, Request, Source, serve};
+pub use link::{Code, Link, Locker, SITE, owner_token, random};
+pub use names::{display_name, numbered, picture_url, safe_name, unique_names};
+pub use wire::{Client, Conn, Entry, Folder, Person, Reply, Request, Source, serve};
 
 /// The Tailcat port a share listens on.
 pub const PORT: u16 = 1;

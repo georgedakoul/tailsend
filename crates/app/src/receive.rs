@@ -1,11 +1,11 @@
+use crate::format;
 use crate::platform::{self, is_apple_mobile, listen_as_guest, set_busy, tell};
-use crate::send::Preview;
-use crate::{Header, format};
+use crate::widgets::{Avatar, FolderPicture, Mark, Preview};
 use dioxus::prelude::*;
 use js_sys::{Array, Function, Promise, Reflect};
 use std::collections::{BTreeSet, HashMap};
 use tailsend_core::bridge::{FromWorker, ToWorker};
-use tailsend_core::{Entry, safe_name};
+use tailsend_core::{Entry, Folder, display_name, picture_url, safe_name};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{File, HtmlAnchorElement, Url};
@@ -36,6 +36,8 @@ struct Saving {
 struct Visit {
     contact: Signal<Contact>,
     files: Signal<Vec<Entry>>,
+    /// The folder without its files.
+    about: Signal<Folder>,
     thumbs: Signal<HashMap<usize, String>>,
     chosen: Signal<BTreeSet<usize>>,
     saving: Signal<Option<Saving>>,
@@ -46,10 +48,11 @@ struct Visit {
 }
 
 #[component]
-pub fn Receive(address: String) -> Element {
+pub fn Receive(link: String) -> Element {
     let visit = Visit {
         contact: use_signal(|| Contact::Connecting),
         files: use_signal(Vec::new),
+        about: use_signal(Folder::default),
         thumbs: use_signal(HashMap::new),
         chosen: use_signal(BTreeSet::new),
         saving: use_signal(|| None),
@@ -58,11 +61,11 @@ pub fn Receive(address: String) -> Element {
         picture: use_signal(|| None),
     };
     let open = {
-        let address = address.clone();
+        let link = link.clone();
         move || {
             let mut contact = visit.contact;
             contact.set(Contact::Connecting);
-            tell(ToWorker::Open(address.clone()), []);
+            tell(ToWorker::Open(link.clone()), []);
         }
     };
     let retry = open.clone();
@@ -77,7 +80,13 @@ pub fn Receive(address: String) -> Element {
     });
     let files = visit.files.read();
     rsx! {
-        Header {}
+        header { class: "bar",
+            // A plain address leaves this share for the sender's side of the app.
+            a { class: "brand", href: "/",
+                Mark {}
+                "TailSend"
+            }
+        }
         main {
             match &*visit.contact.read() {
                 Contact::Connecting => rsx! {
@@ -118,6 +127,7 @@ impl Visit {
         let Self {
             mut contact,
             mut files,
+            mut about,
             mut thumbs,
             mut saving,
             mut waiting,
@@ -129,13 +139,15 @@ impl Visit {
             Url::create_object_url_with_blob(&blob).ok()
         };
         match message {
-            FromWorker::Files(entries) => {
+            FromWorker::Files(mut folder) => {
+                let entries = std::mem::take(&mut folder.files);
                 for (id, entry) in entries.iter().enumerate() {
                     if entry.mime.starts_with("image/") || entry.mime.starts_with("video/") {
                         tell(ToWorker::Thumb(id), []);
                     }
                 }
                 files.set(entries);
+                about.set(folder);
                 contact.set(Contact::Connected);
             }
             FromWorker::Unreachable => contact.set(Contact::Unreachable),
@@ -225,22 +237,47 @@ impl Visit {
 #[component]
 fn Heading(visit: Visit) -> Element {
     let Visit {
-        mut chosen, files, ..
+        mut chosen,
+        files,
+        about,
+        thumbs,
+        ..
     } = visit;
     let all = files.read().len();
     let selected = chosen.read().len();
-    let total = visit.size_of(&visit.wanted());
+    let total = format::size(visit.size_of(&visit.wanted()));
+    let count = if selected == 0 {
+        format::count(all, "file", "files")
+    } else {
+        format!("{selected} of {all} selected")
+    };
+    let about = about.read();
+    let name = Some(display_name(&about.name)).filter(|name| !name.is_empty());
+    let cover = about.cover.as_deref().and_then(picture_url);
+    let cover = cover.or_else(|| {
+        let thumbs = thumbs.read();
+        (0..all).find_map(|id| thumbs.get(&id).cloned())
+    });
     rsx! {
-        div { class: "row between",
+        div { class: "title-row",
+            FolderPicture { src: cover }
             div {
-                h1 {
-                    if selected == 0 {
-                        {format::count(all, "file", "files")}
-                    } else {
-                        "{selected} of {all} selected"
+                h1 { class: "name", {name.unwrap_or("Shared files".into())} }
+                if let Some(sender) = &about.sender {
+                    p { class: "sender",
+                        Avatar { name: display_name(&sender.name), photo: sender.photo.as_deref().and_then(picture_url) }
+                        "{display_name(&sender.name)}"
                     }
                 }
-                p { class: "muted", {format::size(total)} }
+                if let Some(ends) = about.ends {
+                    p { class: "muted", {format::time_left(ends, platform::now_ms())} }
+                }
+            }
+        }
+        div { class: "row between files-heading",
+            div {
+                h2 { "{count}" }
+                p { class: "muted", "{total}" }
             }
             if all > 1 {
                 button {
@@ -394,10 +431,9 @@ fn Dock(visit: Visit) -> Element {
     } = visit;
     let saving = saving.read();
     let wanted = visit.wanted();
-    let what = if visit.chosen.read().is_empty() {
-        "all"
-    } else {
-        "selected"
+    let what = match visit.chosen.read().len() {
+        0 => "all".to_owned(),
+        n => n.to_string(),
     };
     if let Some(saving) = saving.as_ref().filter(|saving| saving.running) {
         return rsx! {
