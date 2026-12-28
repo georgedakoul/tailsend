@@ -1,9 +1,8 @@
 //! Serves one share over Tailcat and keeps its link alive.
 
-use super::{Hosting, RUNTIME, Saved, call, change, data, now_ms, stop};
+use super::{Hosting, RUNTIME, Saved, change, data, now_ms, shares_changed, stop};
 use std::fs::File;
 use std::io::{Error, Result};
-use std::os::unix::fs::FileExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -118,7 +117,7 @@ fn show(id: u64, turn: u64, hosting: Hosting) {
             share.hosting = hosting;
         }
     });
-    call("refresh", None);
+    shares_changed();
 }
 
 async fn locker(saved: &Saved) -> Locker {
@@ -195,6 +194,14 @@ async fn nearest_relay() -> anyhow::Result<Region> {
     anyhow::bail!("no relay could be reached")
 }
 
+/// Reads without a shared position, because several guests may read one file at once.
+fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> Result<usize> {
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::read_at(file, buffer, offset);
+    #[cfg(windows)]
+    return std::os::windows::fs::FileExt::seek_read(file, buffer, offset);
+}
+
 struct Stream(DuplexStream);
 
 impl Conn for Stream {
@@ -246,7 +253,7 @@ impl Source for Visit {
         let offer = self.offer.clone();
         tokio::task::spawn_blocking(move || {
             let mut data = vec![0; len];
-            let n = offer.files[id].file.read_at(&mut data, offset)?;
+            let n = read_at(&offer.files[id].file, &mut data, offset)?;
             data.truncate(n);
             Ok(data)
         })

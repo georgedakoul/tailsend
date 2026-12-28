@@ -1,24 +1,14 @@
-//! What differs between a phone and a browser: picking files, hosting them and remembering.
-#![cfg_attr(
-    not(any(target_os = "android", target_arch = "wasm32")),
-    allow(dead_code)
-)]
+//! What differs between a browser and an installed app: picking files, hosting and remembering.
 
-#[cfg(target_os = "android")]
-mod android;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-#[cfg(target_os = "android")]
-pub use android::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::*;
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
-
-// Lets `cargo test` and editors build the interface on a PC, where it has nothing to run on.
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-mod none;
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-pub use none::*;
 
 use std::sync::Arc;
 use tailsend_core::bridge::Traffic;

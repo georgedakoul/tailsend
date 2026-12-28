@@ -91,7 +91,8 @@ fn Welcome(unfinished: bool) -> Element {
         ),
     ];
     rsx! {
-        section { class: "hero",
+        section { class: "hero welcome",
+            Art {}
             h1 { "Send files of any size" }
             p { class: "lead",
                 "Put them in a folder, send the link, and close it whenever you like."
@@ -120,16 +121,39 @@ fn Welcome(unfinished: bool) -> Element {
                 }
             }
         }
-        if cfg!(target_arch = "wasm32") {
-            button {
-                class: "link-row",
-                onclick: move |_| platform::open_page(crate::support::ANDROID_APP),
-                span {
-                    b { "On Android?" }
-                    " Get the app, and shares stay open while your phone is locked."
-                }
-                span { class: "go", "Get the app" }
+        {landing()}
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn landing() -> Element {
+    rsx! {
+        crate::landing::Landing {}
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn landing() -> Element {
+    rsx! {}
+}
+
+/// Three folders with photos, which is what a share looks like.
+#[component]
+fn Art() -> Element {
+    rsx! {
+        div { class: "art", "aria-hidden": "true",
+            for src in [photos::HARBOUR, photos::PIER, photos::VILLAGE] {
+                FolderPicture { key: "{src}", src: src.to_string() }
             }
         }
     }
+}
+
+pub mod photos {
+    use dioxus::prelude::*;
+
+    pub static HARBOUR: Asset = asset!("/assets/photos/harbour.jpg");
+    pub static PIER: Asset = asset!("/assets/photos/pier.jpg");
+    pub static VILLAGE: Asset = asset!("/assets/photos/village.jpg");
+    pub static BOAT: Asset = asset!("/assets/photos/boat.jpg");
 }

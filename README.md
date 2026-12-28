@@ -7,17 +7,20 @@ their browser and saves one, some or all of them. They install nothing. The file
 to a server: they travel end-to-end encrypted from your device to theirs, over
 [Tailcat](https://github.com/tailscale/tailcat). The app is written in Rust.
 
-| Your shares | One share | What people see |
+![TailSend on a computer and on a phone](docs/images/showcase.webp)
+
+| First page | One share | What people see |
 | :---: | :---: | :---: |
-| ![Two open shares drawn as folders](docs/images/home.webp) | ![An open share with its QR code](docs/images/share.webp) | ![The recipient's view of the files](docs/images/receive.webp) |
+| ![The first page of the Android app](docs/images/home.webp) | ![An open share with its QR code](docs/images/share.webp) | ![The recipient's view of the files](docs/images/receive.webp) |
 
 ## Use it
 
 | Device | How to get it | What you can do |
 | --- | --- | --- |
 | Android 10 or newer | The APK from [Releases](https://github.com/georgedakoul/tailsend/releases) | Send. Shares stay open while the phone is locked, after TailSend is closed, and after a restart. |
+| Linux | [AppImage or .deb](https://github.com/georgedakoul/tailsend/releases) | Send while the app is open. Shares return with the same link at the next start. |
 | iPhone and iPad | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) in Safari, then Share, then Add to Home Screen | Send while the screen is on. Receive. |
-| PC and Mac | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) | Send while the tab is open. Receive. |
+| Any computer | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) | Send while the tab is open. Receive. |
 
 **To send:** press New share and choose files. Give the folder a name and a picture if you like, and
 choose how long it stays open: 1, 3, 7 or 30 days, or until you stop it. Press Create link, then send
@@ -34,6 +37,12 @@ Where saved files go depends on what the browser allows:
 - Chrome and Edge on a computer let you choose a folder, or use Downloads.
 - An iPhone opens the share sheet, where you choose Photos or Files.
 - Other browsers save to Downloads.
+
+### Installing on Linux
+
+The AppImage runs on any recent distribution: make it executable and open it. On Ubuntu and Debian the
+.deb adds TailSend to the menu: `sudo apt install ./tailsend-linux.deb`. Files given on the command
+line, or dropped on the icon, go straight into a new share.
 
 ### Installing the APK
 
@@ -81,8 +90,8 @@ sequenceDiagram
 5. **The recipient writes to disk as bytes arrive.** They go to the chosen folder, or to the
    browser's private storage first. An interrupted file continues where it stopped.
 6. **Stop ends everything.** The key is thrown away, so the old link can never work again.
-7. **Android remembers open shares.** Their keys and the permission to read their files are kept in the
-   app's private storage, so after a restart each share returns with the same link. Files that were
+7. **The apps remember open shares.** Their keys and the places of their files are kept in the app's
+   private storage, so after a restart each share returns with the same link. Files that were
    deleted or edited meanwhile are left out.
 
 ## Limits worth knowing
@@ -93,12 +102,14 @@ sequenceDiagram
   minutes for a gigabyte.
 - **An iPhone pauses web apps.** A share from an iPhone stops while the screen is off or another app
   is in front. The page keeps the screen on while a share is open.
-- **Shares from a browser end with the page.** Only the Android app brings them back.
+- **Shares from a browser end with the page.** The apps bring them back.
+- **A computer that sleeps or closes TailSend pauses its shares.** They return with the same link.
 - **Some Android makers stop background apps** in spite of the notification. If shares die on such a
   phone, turn off battery optimization for TailSend.
 - **The recipient needs free space** for what they save. Private browsing windows may keep files in
   memory, so use a normal window for large videos.
-- **Videos sent from a browser have no preview picture.** Videos sent from the Android app do.
+- **Videos sent from a browser or a computer have no preview picture.** Videos sent from the Android
+  app do.
 
 ## Security
 
@@ -120,7 +131,7 @@ Please report a vulnerability through
 | Path | What it holds |
 | --- | --- |
 | `crates/core` | The wire protocol, file name safety and links. No platform code. |
-| `crates/app` | The interface, in [Dioxus](https://dioxuslabs.com). `src/platform` holds what differs between Android and the web, `android` the Kotlin that Rust cannot replace: file picker, notification, service. |
+| `crates/app` | The interface, in [Dioxus](https://dioxuslabs.com). `src/platform/native` hosts shares on phones and computers, `src/platform/web.rs` in a browser. `android` holds the Kotlin that Rust cannot replace: file picker, notification, service. |
 | `crates/worker` | Networking for the web, in a Web Worker so that a hidden tab keeps its speed. |
 | `site` | The Cloudflare Worker that keeps the encrypted records behind short links. |
 | `crates/tailcat-web` | A manifest that builds the browser half of tailcat-rs as a library. |
@@ -168,7 +179,17 @@ export ANDROID_HOME=~/Android/Sdk
 scripts/build-android.sh
 ```
 
-Set `KEYSTORE` and `KEYSTORE_PASSWORD` to sign with your own key. Without them the debug key is used.
+**Desktop**, into `dist-desktop/`, for the system it runs on:
+
+```sh
+scripts/build-desktop.sh
+```
+
+On Linux it needs the development packages of WebKitGTK 4.1, `libxdo`, `patchelf` and
+`squashfs-tools`. Build on Ubuntu 22.04, or a container of it, because the result only runs on systems
+at least as new as the one that built it.
+
+For Android, set `KEYSTORE` and `KEYSTORE_PASSWORD` to sign with your own key. Without them the debug key is used.
 
 ## Test
 
@@ -206,5 +227,8 @@ TailSend is free and has no ads. If it saves you time, you can
 
 [MIT](LICENSE). tailcat-rs is BSD-3-Clause, see `vendor/tailcat-rs/LICENSE` and its
 `THIRD_PARTY_NOTICES.md`. The web app carries both texts at `/licenses.txt`.
+
+The photos are from [Unsplash](https://unsplash.com/license), by Margaret Barley, Martin Wessely, Anton
+Sulsky, May Pamintuan and others.
 
 TailSend is not affiliated with Tailscale. WireGuard is a registered trademark of Jason A. Donenfeld.

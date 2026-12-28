@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Builds the installers for the system it runs on into dist-desktop/, under names that stay the same
+# from one version to the next, because the website links to them.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+case "$(uname -s)" in
+  Linux) platform=linux types=(deb appimage) ;;
+  Darwin) platform=macos types=(dmg) ;;
+  *) platform=windows types=(nsis) ;;
+esac
+
+out=dist-desktop
+rm -rf "$out" "target/$out"
+arguments=(--platform "$platform" --features desktop --release --out-dir "$PWD/target/$out")
+for type in "${types[@]}"; do arguments+=(--package-types "$type"); done
+(cd crates/app && dx bundle "${arguments[@]}")
+
+mkdir -p "$out"
+for type in "${types[@]}"; do
+  case $type in
+    appimage) extension=AppImage ;;
+    nsis) extension=exe ;;
+    *) extension=$type ;;
+  esac
+  cp "$(find "target/$out" -maxdepth 2 -name "*.$extension" | head -1)" "$out/tailsend-$platform.$extension"
+done
+
+# WebKit starts helper programs from the folder of the system it was built on, which only Debian and
+# its relatives have. So the AppImage carries them, and the library looks for them beside itself.
+complete_appimage() {
+  local image=$1 work helpers=lib/x86_64-linux-gnu/webkit2gtk-4.1
+  work=$(mktemp -d)
+  (cd "$work" && "$image" --appimage-extract >/dev/null)
+  local root=$work/squashfs-root
+  mkdir -p "$root/usr/$helpers"
+  cp -r "/usr/$helpers"/{WebKitGPUProcess,WebKitNetworkProcess,WebKitWebProcess,injected-bundle} "$root/usr/$helpers/"
+  patchelf --set-rpath '$ORIGIN/../..' "$root/usr/$helpers"/WebKit*Process
+  # "/usr/" and "././/" are equally long, and AppRun starts everything from the image's own usr.
+  sed -i "s|/usr/$helpers|././/$helpers|g" "$root"/usr/lib/libwebkit2gtk-4.1.so.0
+  # The system's graphics driver only works with the system's own Wayland libraries.
+  rm -f "$root"/usr/lib/libwayland-*
+  rm "$root/AppRun"
+  cat > "$root/AppRun" <<'RUN'
+#!/bin/sh
+here=$(dirname "$(readlink -f "$0")")
+for file; do
+  shift
+  [ -e "$file" ] && file=$(readlink -f "$file")
+  set -- "$@" "$file"
+done
+cd "$here/usr" && exec ./bin/tailsend "$@"
+RUN
+  chmod +x "$root/AppRun"
+  mksquashfs "$root" "$work/files" -root-owned -noappend -comp xz -quiet >/dev/null
+  head -c "$("$image" --appimage-offset)" "$image" > "$work/image"
+  cat "$work/files" >> "$work/image"
+  install -m755 "$work/image" "$image"
+  rm -rf "$work"
+}
+if [[ $platform == linux ]]; then complete_appimage "$PWD/$out/tailsend-linux.AppImage"; fi
+ls -l "$out"

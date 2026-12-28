@@ -70,16 +70,19 @@ pub fn Onboarding() -> Element {
 
 #[component]
 fn Picture(step: usize) -> Element {
+    use crate::home::photos;
+    if step == 0 {
+        return rsx! {
+            div { class: "prints", "aria-hidden": "true",
+                for src in [photos::BOAT, photos::HARBOUR, photos::VILLAGE] {
+                    img { key: "{src}", src, alt: "" }
+                }
+            }
+        };
+    }
     rsx! {
         svg { class: "picture", view_box: "0 0 240 160", "aria-hidden": "true",
             match step {
-                0 => rsx! {
-                    rect { class: "soft", x: "52", y: "38", width: "64", height: "84", rx: "10", transform: "rotate(-8 84 80)" }
-                    rect { class: "soft", x: "124", y: "38", width: "64", height: "84", rx: "10", transform: "rotate(8 156 80)" }
-                    rect { class: "card", x: "84", y: "28", width: "72", height: "96", rx: "12" }
-                    path { class: "line", d: "M94 104 L112 82 L124 94 L134 84 L146 104" }
-                    circle { class: "dot", cx: "134", cy: "56", r: "7" }
-                },
                 1 => rsx! {
                     path { class: "line dash", d: "M78 80 H162" }
                     rect { class: "card", x: "34", y: "36", width: "48", height: "88", rx: "10" }

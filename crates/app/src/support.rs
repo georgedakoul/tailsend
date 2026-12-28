@@ -3,8 +3,6 @@ use crate::widgets::{Icon, Symbol};
 use dioxus::prelude::*;
 
 pub const SOURCE: &str = "https://github.com/georgedakoul/tailsend";
-pub const ANDROID_APP: &str =
-    "https://github.com/georgedakoul/tailsend/releases/latest/download/tailsend.apk";
 const SPONSOR: &str = "https://github.com/sponsors/georgedakoul";
 const REPORT: &str = "https://github.com/georgedakoul/tailsend/issues/new";
 

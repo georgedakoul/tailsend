@@ -1,41 +1,39 @@
-//! Hosting on a phone. Everything here outlives the window: Android may end the process at any
-//! time, and a share picks up again, with the same link, from what `saved` wrote down.
+//! Hosting on a phone or a PC. A share outlives the process that made it: the app may be closed at
+//! any time, and the share picks up again, with the same link, from what `saved` wrote down.
 
 mod host;
 mod saved;
 
+#[cfg(target_os = "android")]
+#[path = "android.rs"]
+mod system;
+#[cfg(not(target_os = "android"))]
+#[path = "desktop.rs"]
+mod system;
+
+pub use system::*;
+
 use super::{Draft, Hosting, PICTURE, Picked, Picture, Profile, Share, Slot, State};
 use base64::Engine;
 use host::{Counters, Offered};
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
-use jni::sys::{jint, jlong};
-use jni::{JNIEnv, JavaVM};
 use saved::Saved;
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::os::fd::FromRawFd;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use system::{folder, keep_running, release, reopen, shares_changed};
 use tailcat::Server;
 use tailsend_core::Entry;
 use tailsend_core::bridge::Traffic;
 use tokio::runtime::Runtime;
 
-pub const KEEP_OPEN: &str = "Links work until you stop them or their time is up. You can lock the phone, close TailSend, even restart.";
-
-struct Android {
-    vm: JavaVM,
-    bridge: GlobalRef,
-    folder: PathBuf,
-}
-
-static ANDROID: OnceLock<Android> = OnceLock::new();
 static DATA: LazyLock<Mutex<Data>> = LazyLock::new(Mutex::default);
 static RUNTIME: LazyLock<Runtime> =
     LazyLock::new(|| Runtime::new().expect("threads are available"));
+
+/// Presses of back that the interface has not seen yet.
 static BACK: AtomicU32 = AtomicU32::new(0);
+/// How many pages back leads through.
 static DEPTH: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Default)]
@@ -66,10 +64,6 @@ fn change<T>(update: impl FnOnce(&mut Data) -> T) -> T {
     let result = update(&mut data);
     data.state.revision += 1;
     result
-}
-
-fn folder() -> Option<&'static PathBuf> {
-    ANDROID.get().map(|android| &android.folder)
 }
 
 pub fn state() -> State {
@@ -111,14 +105,6 @@ pub fn set_introduced() {
     }
 }
 
-pub fn can_install() -> bool {
-    false
-}
-
-pub fn can_share() -> bool {
-    true
-}
-
 pub fn went_forward() {
     DEPTH.fetch_add(1, Ordering::Relaxed);
 }
@@ -137,63 +123,6 @@ pub fn take_back() -> bool {
         let _ = DEPTH.try_update(Ordering::Relaxed, Ordering::Relaxed, one_less);
     }
     pressed
-}
-
-/// Calls a method of the Kotlin `Bridge` that returns nothing.
-fn call(name: &str, text: Option<&str>) {
-    let result = with_bridge(|env, class| match text {
-        Some(text) => {
-            let text = env.new_string(text)?;
-            let arguments = [JValue::from(&text)];
-            env.call_static_method(class, name, "(Ljava/lang/String;)V", &arguments)
-                .map(drop)
-        }
-        None => env.call_static_method(class, name, "()V", &[]).map(drop),
-    });
-    if let Some(Err(error)) = result {
-        eprintln!("calling {name}: {error}");
-    }
-}
-
-fn with_bridge<T>(
-    action: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>,
-) -> Option<jni::errors::Result<T>> {
-    let android = ANDROID.get()?;
-    Some(android.vm.attach_current_thread().and_then(|mut env| {
-        // Threads of the runtime never return to Java, which is what frees references otherwise.
-        env.with_local_frame(8, |env| {
-            let result = action(env, <&JClass>::from(android.bridge.as_obj()));
-            if env.exception_check()? {
-                env.exception_describe()?;
-                env.exception_clear()?;
-            }
-            result
-        })
-    }))
-}
-
-/// Opens a file that was chosen in an earlier run of the app.
-fn reopen(uri: &str) -> Option<File> {
-    let descriptor = with_bridge(|env, class| {
-        let uri = env.new_string(uri)?;
-        let arguments = [JValue::from(&uri)];
-        env.call_static_method(class, "reopen", "(Ljava/lang/String;)I", &arguments)?
-            .i()
-    });
-    let descriptor = descriptor?.ok().filter(|descriptor| *descriptor >= 0)?;
-    // SAFETY: Kotlin detached this descriptor, so nothing else owns or closes it.
-    Some(unsafe { File::from_raw_fd(descriptor) })
-}
-
-pub fn pick() {
-    call("pick", None);
-}
-
-pub fn pick_picture(slot: Slot) {
-    match slot {
-        Slot::Cover => call("pickCover", None),
-        Slot::Photo => call("pickPhoto", None),
-    }
 }
 
 pub fn clear_picture(slot: Slot) {
@@ -216,18 +145,6 @@ pub fn set_name(name: &str) {
         data.state.profile.clone()
     });
     saved::write_profile(&profile);
-}
-
-pub fn copy(text: &str) {
-    call("copy", Some(text));
-}
-
-pub fn share_link(link: &str) {
-    call("shareLink", Some(link));
-}
-
-pub fn open_page(url: &str) {
-    call("openPage", Some(url));
 }
 
 pub fn edit_draft(update: impl FnOnce(&mut Draft)) {
@@ -257,8 +174,8 @@ pub fn start() -> u64 {
         data.live.insert(id, Live::new(saved, files));
         id
     });
-    // Android only lets a visible app start this, so it cannot wait for the link.
-    call("startService", None);
+    // Before the link exists, because Android only allows it while the app is in front.
+    keep_running();
     host::open(share, false);
     id
 }
@@ -284,10 +201,8 @@ pub fn stop(id: u64) {
         (live, unused)
     });
     saved::forget(id);
-    // An app may only hold a few hundred of these permissions.
-    unused.iter().for_each(|uri| call("release", Some(uri)));
-    // Corrects the notification, or ends the service after the last share.
-    call("refresh", None);
+    unused.iter().for_each(|uri| release(uri));
+    shares_changed();
     if let Some(live) = live {
         RUNTIME.spawn(async move {
             if let Some(server) = live.server {
@@ -337,7 +252,7 @@ fn restore() {
     }
     RUNTIME.spawn_blocking(move || {
         // When the window came first, the service still has to start.
-        call("startService", None);
+        keep_running();
         for mut saved in all {
             let id = saved.id;
             let files = saved.reopen_files();
@@ -359,116 +274,17 @@ fn picture_of(jpeg: &[u8]) -> Picture {
     format!("{PICTURE}{data}").into()
 }
 
-/// The TLS library looks for certificates where desktop Linux keeps them.
-fn use_system_certificates() {
-    let folders = [
-        "/apex/com.android.conscrypt/cacerts",
-        "/system/etc/security/cacerts",
-    ];
-    if let Some(folder) = folders
-        .iter()
-        .find(|folder| std::fs::exists(folder).unwrap_or(false))
-    {
-        // SAFETY: runs once, before the app starts any thread of its own.
-        unsafe { std::env::set_var("SSL_CERT_DIR", folder) };
-    }
-}
-
-/// Called first by whatever starts the process: the window or the service.
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_dioxus_main_Bridge_attach(
-    mut env: JNIEnv,
-    bridge: JObject,
-    folder: JString,
-) {
-    let android = (|| {
-        let class = env.get_object_class(&bridge)?;
-        Ok::<_, jni::errors::Error>(Android {
-            vm: env.get_java_vm()?,
-            bridge: env.new_global_ref(class)?,
-            folder: String::from(env.get_string(&folder)?).into(),
-        })
-    })();
-    if let Ok(android) = android
-        && ANDROID.set(android).is_ok()
-    {
-        use_system_certificates();
-        restore();
-    }
-}
-
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_dioxus_main_Bridge_picked(
-    mut env: JNIEnv,
-    _: JObject,
-    uri: JString,
-    descriptor: jint,
-    name: JString,
-    mime: JString,
-    size: jlong,
-    thumb: JByteArray,
-) {
-    // SAFETY: Kotlin detached this descriptor, so nothing else owns or closes it.
-    let file = unsafe { File::from_raw_fd(descriptor) };
-    let mut text = |text: &JString| env.get_string(text).map(String::from).unwrap_or_default();
-    let (uri, name, mime) = (text(&uri), text(&name), text(&mime));
-    let thumb = bytes(&env, &thumb);
-    let preview = thumb.as_deref().map(picture_of);
+/// Adds a chosen file to the draft.
+fn add(offered: Offered, name: String, size: u64, mime: String) {
+    let preview = offered.thumb.as_deref().map(picture_of);
     change(|data| {
         data.next_key += 1;
         data.state.draft.files.push(Picked {
             key: data.next_key,
-            entry: Entry {
-                name,
-                size: size as u64,
-                mime,
-            },
+            entry: Entry { name, size, mime },
             preview,
         });
-        data.drafted.push(Offered { uri, file, thumb });
+        data.drafted.push(offered);
         data.state.draft.number_repeats();
     });
-}
-
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_dioxus_main_Bridge_pictured(
-    env: JNIEnv,
-    _: JObject,
-    photo: jni::sys::jboolean,
-    jpeg: JByteArray,
-) {
-    let slot = if photo != 0 { Slot::Photo } else { Slot::Cover };
-    if let Some(jpeg) = bytes(&env, &jpeg) {
-        set_picture(slot, Some(picture_of(&jpeg)));
-    }
-}
-
-fn bytes(env: &JNIEnv, array: &JByteArray) -> Option<Vec<u8>> {
-    if array.is_null() {
-        return None;
-    }
-    env.convert_byte_array(array).ok()
-}
-
-/// How many shares the service has to keep alive.
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_dioxus_main_Bridge_count(_: JNIEnv, _: JObject) -> jint {
-    data().state.shares.len() as jint
-}
-
-/// The Stop button of the notification.
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_dioxus_main_Bridge_stopAll(_: JNIEnv, _: JObject) {
-    let ids: Vec<u64> = data().state.shares.iter().map(|share| share.id).collect();
-    ids.into_iter().for_each(stop);
-}
-
-/// Returns whether a page was open that back leads out of.
-#[unsafe(no_mangle)]
-extern "system" fn Java_dev_dioxus_main_Bridge_back(_: JNIEnv, _: JObject) -> jni::sys::jboolean {
-    let inside = DEPTH.load(Ordering::Relaxed) > 0;
-    if inside {
-        go_back();
-    }
-    inside.into()
 }

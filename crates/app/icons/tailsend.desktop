@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TailSend
+Comment={{comment}}
+Exec={{exec}} %F
+Icon={{icon}}
+Terminal=false
+Categories=Network;FileTransfer;

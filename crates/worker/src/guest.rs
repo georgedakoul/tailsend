@@ -73,12 +73,17 @@ async fn connect(visit: &Visit) -> Result<Client<TailcatConn>> {
 }
 
 async fn browsing(visit: Rc<Visit>, mut requests: UnboundedReceiver<ToWorker>) {
-    let first = async {
+    let first = async || {
         let mut client = connect(&visit).await?;
         let folder = client.list().await?;
         Ok::<_, Error>((client, folder))
     };
-    let Ok((client, folder)) = first.await else {
+    let mut opened = first().await;
+    if opened.is_err() {
+        // The shared relays lose an attempt now and then.
+        opened = first().await;
+    }
+    let Ok((client, folder)) = opened else {
         post(&FromWorker::Unreachable, None);
         return;
     };

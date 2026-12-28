@@ -1,5 +1,5 @@
-//! What survives the process: one folder per share, and the profile. The app's own storage is
-//! closed to other apps and left out of backups, because the keys of the shares are in it.
+//! What survives the process: one folder per share, and the profile. The keys of the shares are in
+//! it, so it lies where only this app, or on a PC only this user, can read it.
 
 use super::{Hosting, Offered, PICTURE, Picked, Profile, Share, folder, picture_of, reopen};
 use serde::{Deserialize, Serialize};

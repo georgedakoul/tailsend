@@ -19,9 +19,13 @@ pub enum Symbol {
     Camera,
     Heart,
     Home,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Laptop,
     Lock,
     People,
     Person,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Phone,
     Plus,
     Upload,
 }
@@ -37,6 +41,8 @@ pub fn Icon(symbol: Symbol) -> Element {
             "M12 20 C5 15 3.5 12 3.5 9 A4.3 4.3 0 0 1 12 7.5 A4.3 4.3 0 0 1 20.5 9 C20.5 12 19 15 12 20 Z"
         }
         Symbol::Home => "M4 11 L12 4 L20 11 V20 H14.5 V14.5 H9.5 V20 H4 Z",
+        Symbol::Laptop => "M5 5 H19 V15 H5 Z M2.5 18.5 H21.5",
+        Symbol::Phone => "M7.5 3 H16.5 V21 H7.5 Z M11 18 H13",
         Symbol::Lock => "M6 11 H18 V20 H6 Z M8.5 11 V8 A3.5 3.5 0 0 1 15.5 8 V11",
         Symbol::People => {
             "M9 5 A3.2 3.2 0 1 0 9 11.4 A3.2 3.2 0 1 0 9 5 M3 19.5 C3 12.8 15 12.8 15 19.5 M15.5 5.3 A3.2 3.2 0 0 1 15.5 11 M17.5 14 C20 14.8 21 16.8 21 19.5"

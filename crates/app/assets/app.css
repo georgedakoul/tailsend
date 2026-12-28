@@ -182,6 +182,13 @@ progress::-moz-progress-bar { background: var(--live); }
 .dots { display: flex; gap: 7px; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: #c9ccd2; }
 .dots .on { background: var(--ink); }
+.prints { position: relative; width: 260px; height: 190px; }
+.prints img {
+  position: absolute; left: 50%; top: 50%; width: 176px; aspect-ratio: 4 / 3; margin: -66px 0 0 -88px;
+  object-fit: cover; border: 6px solid var(--card); border-radius: 14px; box-shadow: 0 8px 22px rgb(17 19 23 / 0.18);
+}
+.prints img:nth-child(1) { transform: translateX(-52px) rotate(-9deg); }
+.prints img:nth-child(2) { transform: translateX(52px) rotate(9deg); }
 .picture { width: min(300px, 80vw); }
 .picture .soft { fill: var(--soft); stroke: var(--line); }
 .picture .card { fill: var(--card); stroke: #c9ccd2; stroke-width: 1.5; }
@@ -215,6 +222,31 @@ progress::-moz-progress-bar { background: var(--live); }
   .tabs .icon { width: 18px; height: 18px; }
   .tabs [aria-current] { background: var(--soft); }
   body:has(.tabs) main { padding-bottom: 48px; }
+}
+
+/* The first page. */
+.art { display: flex; justify-content: center; width: min(100%, 420px); padding: 12px 0 20px; }
+.art .folder { flex: none; width: 46%; filter: drop-shadow(0 10px 18px rgb(17 19 23 / 0.16)); }
+.art .folder:nth-child(1) { transform: rotate(-7deg) translate(14%, 6%); }
+.art .folder:nth-child(2) { order: 1; transform: rotate(7deg) translate(-14%, 6%); }
+.art .folder:nth-child(3) { z-index: 1; margin-inline: -15%; width: 50%; }
+.welcome { padding-top: 8px; }
+.showcase {
+  display: block; width: 100%; height: auto; margin: 56px 0 0; border-radius: 20px; background: #e9ecef;
+}
+.apps { margin-top: 56px; }
+.apps h2 { font-size: 1.5rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+.apps .lead { max-width: 60ch; }
+.apps ul { list-style: none; margin: 24px 0 16px; padding: 0; display: grid; gap: 12px; }
+.apps .link-row { justify-content: flex-start; min-height: 72px; }
+.apps .link-row > span:first-of-type { display: grid; flex: 1; }
+.apps .icon { width: 26px; height: 26px; }
+@media (min-width: 900px) {
+  body:has(.apps) :is(.bar, main) { max-width: 1080px; }
+  .welcome { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; align-content: center; padding-top: 40px; }
+  .welcome > * { grid-column: 1; }
+  .welcome .art { grid-column: 2; grid-row: 1 / span 6; align-self: center; justify-self: end; width: 100%; max-width: 480px; }
+  .apps ul { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 }
 
 /* A folder: a tab behind, the picture in front. */

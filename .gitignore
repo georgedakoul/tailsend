@@ -4,3 +4,4 @@
 *.jks
 *.keystore
 /dist-android
+/dist-desktop

@@ -9,6 +9,14 @@ title = "TailSend"
 [bundle]
 identifier = "dev.koulouris.tailsend"
 publisher = "Georgios Damianos Koulouris"
+copyright = "Copyright (c) 2026 Georgios Damianos Koulouris"
+category = "Utility"
+short_description = "Send files of any size with one link"
+icon = ["icons/32.png", "icons/128.png", "icons/256.png", "icons/512.png", "icons/icon.ico"]
+
+[bundle.deb]
+depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libxdo3", "libssl3"]
+desktop_template = "icons/tailsend.desktop"
 
 [android]
 min_sdk = 29

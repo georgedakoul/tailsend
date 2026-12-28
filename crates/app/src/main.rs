@@ -1,6 +1,11 @@
+// Without this Windows opens a console behind the window.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod create;
 mod format;
 mod home;
+#[cfg(target_arch = "wasm32")]
+mod landing;
 mod onboarding;
 mod platform;
 mod profile;
@@ -62,6 +67,9 @@ impl Ui {
 }
 
 fn main() {
+    #[cfg(feature = "desktop")]
+    platform::run(App);
+    #[cfg(not(feature = "desktop"))]
     dioxus::launch(App);
 }
 
