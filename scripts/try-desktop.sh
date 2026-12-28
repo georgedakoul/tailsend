@@ -20,7 +20,13 @@ else
   python=python
   TAILSEND_DATA=$(cygpath -w "$TAILSEND_DATA")
   installer=$(cygpath -w "$(ls "$PWD"/dist-desktop/*.exe)")
+  webview() {
+    ls "/c/Program Files (x86)/Microsoft/EdgeWebView/Application" 2>&1 || true
+    powershell -Command "Get-ItemProperty -ErrorAction SilentlyContinue 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}','HKCU:\\Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Format-List pv,location"
+  }
+  echo "webview before:"; webview
   powershell -Command "Start-Process -Wait '$installer' -ArgumentList '/S'"
+  echo "webview after:"; webview
   app=$(find "$(cygpath "$LOCALAPPDATA")" -iname 'tailsend.exe' -not -path '*/Temp/*' | head -1)
   picture() {
     powershell -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(0,0,0,0,\$i.Size); \$i.Save('dist-desktop/try/$1.png')"

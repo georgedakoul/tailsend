@@ -27,6 +27,8 @@ hardened_runtime = false
 
 [bundle.windows]
 icon_path = "icons/icon.ico"
+# Windows 10 and 11 have WebView2. The default would carry 250 MB of it along.
+webview_install_mode = { DownloadBootstrapper = { silent = true } }
 
 [android]
 min_sdk = 29
