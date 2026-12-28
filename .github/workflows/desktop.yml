@@ -26,15 +26,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
       - run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
       - name: Install dx
         run: |
           base=https://github.com/DioxusLabs/dioxus/releases/download/v0.7.10/dx-${{ matrix.dx }}
           curl -fsSLO "$base.zip" && curl -fsSLO "$base.sha256"
           expected=$(grep '\.zip$' "$(basename "$base").sha256" | cut -d' ' -f1)
-          actual=$(openssl dgst -sha256 -r "$(basename "$base").zip" | cut -d' ' -f1)
-          test -n "$expected" && test "$expected" = "$actual"
-          mkdir -p "$RUNNER_TEMP/dx" && unzip -q "$(basename "$base").zip" -d "$RUNNER_TEMP/dx"
+          python - "$(basename "$base").zip" "$expected" "$RUNNER_TEMP/dx" <<'PY'
+          import hashlib, sys, zipfile
+          archive, expected, target = sys.argv[1:]
+          assert hashlib.sha256(open(archive, "rb").read()).hexdigest() == expected, "wrong checksum"
+          zipfile.ZipFile(archive).extractall(target)
+          PY
+          chmod -R +x "$RUNNER_TEMP/dx"
           dirname "$(find "$RUNNER_TEMP/dx" -name 'dx' -o -name 'dx.exe' | head -1)" >> "$GITHUB_PATH"
       - run: scripts/build-desktop.sh
       - name: Install and try
