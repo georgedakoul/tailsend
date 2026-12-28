@@ -19,6 +19,8 @@ design, `docs/adr/` the decisions.
 - Closing the Android window ends the process, which the window library does. The share ends with it.
 - Do not open extra connections to beat the shared relays' rate limit. They are a free public service.
 - Deploying is `npx wrangler deploy` after a web build. It goes live at once, so ask first.
+- Cloudflare Access locks every `*.koulouris.dev` name by default. The entry "tailsend (public)" opens
+  this one, and without it every shared link ends at a login page.
 
 ## Agent skills
 
