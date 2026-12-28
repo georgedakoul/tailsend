@@ -104,14 +104,13 @@ fn start_worker() -> Worker {
     worker.set_onmessage(Some(receive.as_ref().unchecked_ref()));
     receive.forget();
 
-    let leaving = Closure::<dyn Fn(web_sys::BeforeUnloadEvent)>::new(
-        |event: web_sys::BeforeUnloadEvent| {
+    let leaving =
+        Closure::<dyn Fn(web_sys::BeforeUnloadEvent)>::new(|event: web_sys::BeforeUnloadEvent| {
             let open = STATE.with_borrow(|s| matches!(s.share.hosting, Hosting::Open(_)));
             if open || BUSY.get() {
                 event.prevent_default();
             }
-        },
-    );
+        });
     window().set_onbeforeunload(Some(leaving.as_ref().unchecked_ref()));
     leaving.forget();
 

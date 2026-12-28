@@ -178,7 +178,11 @@ async fn save_one(
             Ok(()) => (),
             Err(Stop::Retry) if visit.save.get() == current => {
                 *client = None;
-                attempts = if transfer.bytes > before { 1 } else { attempts + 1 };
+                attempts = if transfer.bytes > before {
+                    1
+                } else {
+                    attempts + 1
+                };
                 if attempts > ATTEMPTS {
                     sink.discard().await;
                     return Err(Error::new(ErrorKind::TimedOut, "the sender went offline"));

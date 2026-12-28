@@ -6918,6 +6918,7 @@ dependencies = [
  "jni 0.21.1",
  "js-sys",
  "qrcode 0.14.1",
+ "reqwest",
  "serde_json",
  "tailcat",
  "tailsend-core",

@@ -68,7 +68,10 @@ class MainActivity : WryActivity() {
     }
 
     override fun onDestroy() {
-        if (Bridge.activity === this) Bridge.activity = null
+        // The window library ends the whole process next, and Android would restart the service
+        // in an empty one, with a notification for a share that is gone.
+        stopService(Intent(this, ShareService::class.java))
+        Bridge.activity = null
         super.onDestroy()
     }
 
@@ -171,6 +174,11 @@ class ShareService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Without the window this is a new process, which has no share.
+        if (Bridge.activity == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == STOP) {
             Bridge.stop()
             stopSelf()

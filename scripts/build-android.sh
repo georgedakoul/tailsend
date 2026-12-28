@@ -7,11 +7,16 @@ cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK}"
 target=${1:-aarch64-linux-android}
 
-(cd crates/app && dx build --platform android --features mobile --release --target "$target")
-
-# dx writes a fresh project with its own icons and debug settings, so ours go on top.
 project=target/dx/tailsend/release/android/app
-cp -r crates/app/android/res/. "$project/app/src/main/res/"
+resources() {
+  mkdir -p "$project/app/src/main/res"
+  cp -r crates/app/android/res/. "$project/app/src/main/res/"
+}
+
+# dx needs our resources to compile, then writes its own icon over ours, so they go in twice.
+resources
+(cd crates/app && dx build --platform android --features mobile --release --target "$target")
+resources
 rm -f "$project"/app/src/main/res/mipmap-*dpi/ic_launcher.webp
 sed -i "s/versionCode = 1$/versionCode = $(git rev-list --count HEAD)/" "$project/app/build.gradle.kts"
 (cd "$project" && ./gradlew --quiet assembleRelease)

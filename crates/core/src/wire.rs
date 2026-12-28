@@ -43,9 +43,13 @@ pub enum Request {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Reply {
-    Files { files: Vec<Entry> },
+    Files {
+        files: Vec<Entry>,
+    },
     /// `len` raw bytes follow.
-    Data { len: u64 },
+    Data {
+        len: u64,
+    },
     Missing,
 }
 
@@ -310,12 +314,7 @@ mod tests {
                 collect(&mut client, 0, 150_000).await.unwrap(),
                 big[150_000..]
             );
-            assert!(
-                collect(&mut client, 0, 200_000)
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(collect(&mut client, 0, 200_000).await.unwrap().is_empty());
             assert!(collect(&mut client, 1, 0).await.unwrap().is_empty());
             // Refusals leave the connection usable.
             assert!(client.file(0, 200_001).await.is_err());

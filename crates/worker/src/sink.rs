@@ -17,7 +17,10 @@ pub enum Sink {
         file: Writable,
     },
     /// The browser's private disk storage, for browsers that cannot write to a folder.
-    Private { handle: FileHandle, file: SyncAccess },
+    Private {
+        handle: FileHandle,
+        file: SyncAccess,
+    },
     /// Private browsing has no disk storage. Blobs let the browser spill to disk if it wants to.
     Memory(Array),
 }
@@ -64,7 +67,9 @@ impl Sink {
     pub async fn write(&mut self, data: &[u8]) -> Result<()> {
         match self {
             Self::Folder { file, .. } => {
-                file.write(Uint8Array::from(data)).await.map_err(js::error)?;
+                file.write(Uint8Array::from(data))
+                    .await
+                    .map_err(js::error)?;
             }
             Self::Private { file, .. } => {
                 let written = file.write(data).map_err(js::error)?;
@@ -170,7 +175,9 @@ pub async fn sweep() -> Result<()> {
         else {
             break;
         };
-        let started = name.strip_prefix(PREFIX).and_then(|t| t.parse::<f64>().ok());
+        let started = name
+            .strip_prefix(PREFIX)
+            .and_then(|t| t.parse::<f64>().ok());
         if started.is_some_and(|started| js_sys::Date::now() - started > DAY_MS) {
             old.push(name);
         }

@@ -95,7 +95,10 @@ async fn open(share: &Rc<Share>) -> Result<String> {
 /// Upstream takes the first relay of the map it is given, so it is given only the fastest one.
 async fn nearest_relay() -> Result<String> {
     let map = fetch(js::RELAY_MAP).await?;
-    let map = js::call(&map, "text").await?.as_string().unwrap_or_default();
+    let map = js::call(&map, "text")
+        .await?
+        .as_string()
+        .unwrap_or_default();
     let map: serde_json::Value = serde_json::from_str(&map)?;
     let regions = map["Regions"].as_object().into_iter().flatten();
     let races = regions.filter_map(|(id, region)| {

@@ -25,5 +25,6 @@ web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "Clipboard
 anyhow = "1"
 base64 = "0.22"
 jni = "0.21"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tailcat = { path = "../../vendor/tailcat-rs" }
 tokio = { version = "1", features = ["rt-multi-thread", "io-util", "time"] }

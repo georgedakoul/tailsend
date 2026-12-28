@@ -11,11 +11,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
-use tailcat::{Server, ServerConfig, TcpHandler};
+use tailcat::{Region, Server, ServerConfig, TcpHandler, protocol};
 use tailsend_core::bridge::Traffic;
 use tailsend_core::{Conn, Entry, PORT, Source, serve, share_link as link_to, unique_names};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::runtime::Runtime;
+use tokio::task::JoinSet;
 
 pub const KEEP_OPEN: &str = "The link works until you press Stop. You can lock your phone or use other apps meanwhile. Closing TailSend from the recent apps ends it.";
 
@@ -54,7 +55,9 @@ struct Counters {
 }
 
 fn state() -> MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn change<T>(update: impl FnOnce(&mut State) -> T) -> T {
@@ -208,6 +211,7 @@ fn end() {
 
 async fn open(offer: Arc<Offer>) -> anyhow::Result<Server> {
     Server::start(ServerConfig {
+        region: Some(nearest_relay().await?),
         on_tcp: Some(Arc::new(move |port| {
             let offer = offer.clone();
             let handler: TcpHandler = Arc::new(move |stream| {
@@ -226,6 +230,32 @@ async fn open(offer: Arc<Offer>) -> anyhow::Result<Server> {
         ..Default::default()
     })
     .await
+}
+
+/// Upstream measures relays over UDP and picks one at random, perhaps on another continent, where
+/// a network blocks that. This waits for a whole answer over HTTPS, because some mobile networks
+/// accept a bare connection on the relay's behalf.
+async fn nearest_relay() -> anyhow::Result<Region> {
+    let map = protocol::fetch_derp_map(None, true).await?;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()?;
+    let mut race = JoinSet::new();
+    for region in map.regions.into_values() {
+        let http = http.clone();
+        race.spawn(async move {
+            let host = &region.nodes.first()?.host_name;
+            let probe = format!("https://{host}/derp/latency-check");
+            let answer = http.get(probe).send().await.ok()?;
+            answer.status().is_success().then_some(region)
+        });
+    }
+    while let Some(finished) = race.join_next().await {
+        if let Ok(Some(region)) = finished {
+            return Ok(region);
+        }
+    }
+    anyhow::bail!("no relay could be reached")
 }
 
 struct Stream(DuplexStream);
@@ -324,7 +354,10 @@ fn use_system_certificates() {
         "/apex/com.android.conscrypt/cacerts",
         "/system/etc/security/cacerts",
     ];
-    if let Some(folder) = folders.iter().find(|folder| std::fs::exists(folder).unwrap_or(false)) {
+    if let Some(folder) = folders
+        .iter()
+        .find(|folder| std::fs::exists(folder).unwrap_or(false))
+    {
         // SAFETY: runs once, before the app starts any thread of its own.
         unsafe { std::env::set_var("SSL_CERT_DIR", folder) };
     }

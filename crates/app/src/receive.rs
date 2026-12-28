@@ -215,7 +215,10 @@ impl Visit {
 
     fn size_of(self, ids: &[usize]) -> u64 {
         let files = self.files.read();
-        ids.iter().filter_map(|&id| files.get(id)).map(|e| e.size).sum()
+        ids.iter()
+            .filter_map(|&id| files.get(id))
+            .map(|e| e.size)
+            .sum()
     }
 }
 
@@ -298,7 +301,11 @@ fn Tile(visit: Visit, id: usize, entry: Entry) -> Element {
 fn view(visit: Visit, id: usize) {
     let mut viewing = visit.viewing;
     viewing.set(Some(id));
-    let small = visit.files.read().get(id).is_some_and(|e| e.size <= VIEW_LIMIT);
+    let small = visit
+        .files
+        .read()
+        .get(id)
+        .is_some_and(|e| e.size <= VIEW_LIMIT);
     let loaded = matches!(&*visit.picture.read(), Some((shown, _)) if *shown == id);
     if small && !loaded {
         tell(ToWorker::View(id), []);
@@ -309,7 +316,10 @@ fn view(visit: Visit, id: usize) {
 fn Viewer(visit: Visit, id: usize) -> Element {
     let mut viewing = visit.viewing;
     let files = visit.files.read();
-    let name = files.get(id).map(|e| safe_name(&e.name)).unwrap_or_default();
+    let name = files
+        .get(id)
+        .map(|e| safe_name(&e.name))
+        .unwrap_or_default();
     let is_picture = |id: &usize| files[*id].mime.starts_with("image/");
     let before = (0..id).rev().find(is_picture);
     let after = (id + 1..files.len()).find(is_picture);

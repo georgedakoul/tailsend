@@ -30,10 +30,16 @@ pub enum FromWorker {
     Thumb(usize),
     /// Beside it: a `Blob`, or nothing when it could not be fetched.
     View(usize),
-    Progress { id: usize, bytes: u64 },
+    Progress {
+        id: usize,
+        bytes: u64,
+    },
     /// Beside it: the `File`, unless it went straight into the chosen folder.
     Saved(usize),
-    SaveFailed { id: usize, reason: String },
+    SaveFailed {
+        id: usize,
+        reason: String,
+    },
     /// No more files of the last `Save` will follow.
     SaveEnded,
 }
