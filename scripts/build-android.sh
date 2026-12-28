@@ -15,6 +15,8 @@ resources() {
 
 # dx needs our resources to compile, then writes its own icon over ours, so they go in twice.
 resources
+# A library left by a build for another processor would be packed as well.
+rm -rf "$project/app/src/main/jniLibs"
 (cd crates/app && dx build --platform android --features mobile --release --target "$target")
 resources
 rm -f "$project"/app/src/main/res/mipmap-*dpi/ic_launcher.webp
