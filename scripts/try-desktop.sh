@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Installs the package in dist-desktop/ on this Windows or Mac machine and opens it with a share that
+# is already set up, so that the share can be downloaded from elsewhere at #<code>. For a throwaway
+# machine: it installs the app and leaves it there.
+#   scripts/try-desktop.sh <ten-character code> <seconds to stay open>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+code=$1 seconds=$2
+mkdir -p dist-desktop/try
+export TAILSEND_DATA=$PWD/try-data
+
+if [[ $(uname -s) == Darwin ]]; then
+  python=python3
+  hdiutil attach -nobrowse -mountpoint /tmp/tailsend dist-desktop/*.dmg >/dev/null
+  cp -R /tmp/tailsend/*.app /Applications/
+  codesign --verify --deep --strict --verbose=2 /Applications/TailSend.app
+  app=$(find /Applications/TailSend.app/Contents/MacOS -type f | head -1)
+  picture() { screencapture -x "dist-desktop/try/$1.png" || echo "no picture of $1"; }
+else
+  python=python
+  TAILSEND_DATA=$(cygpath -w "$TAILSEND_DATA")
+  installer=$(cygpath -w "$(ls "$PWD"/dist-desktop/*.exe)")
+  powershell -Command "Start-Process -Wait '$installer' -ArgumentList '/S'"
+  app=$(find "$(cygpath "$LOCALAPPDATA")" -iname 'tailsend.exe' -not -path '*/Temp/*' | head -1)
+  picture() {
+    powershell -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(0,0,0,0,\$i.Size); \$i.Save('dist-desktop/try/$1.png')"
+  }
+fi
+echo "installed: $app"
+test -x "$app"
+
+"$python" - "$code" <<'PY'
+import hashlib, json, os, pathlib, secrets, sys
+data = pathlib.Path(os.environ["TAILSEND_DATA"])
+files = data / "files"
+share = data / "shares" / "1"
+for folder in (files, share):
+    folder.mkdir(parents=True, exist_ok=True)
+content = secrets.token_bytes(5_000_000)
+photo = pathlib.Path("crates/app/assets/photos/village.jpg").read_bytes()
+offered = {"random.bin": (content, "application/octet-stream"), "Santorini.jpg": (photo, "image/jpeg")}
+for name, (body, _) in offered.items():
+    (files / name).write_bytes(body)
+    print(name, hashlib.sha256(body).hexdigest())
+(share / "share.json").write_text(json.dumps({
+    "id": 1,
+    "folder": {
+        "name": "Desktop test",
+        "files": [{"name": n, "size": len(b), "mime": m} for n, (b, m) in offered.items()],
+        "cover": None, "sender": {"name": sys.platform, "photo": None}, "ends": None,
+    },
+    "uris": [str((files / name).resolve()) for name in offered],
+    "key": list(secrets.token_bytes(32)), "preshared_key": list(secrets.token_bytes(32)),
+    "code": sys.argv[1], "owner": secrets.token_hex(16),
+}))
+(data / "introduced").touch()
+PY
+
+"$app" "$PWD/crates/app/assets/photos/pier.jpg" > dist-desktop/try/log.txt 2>&1 &
+process=$!
+sleep 25
+picture window
+sleep "$seconds"
+picture later
+kill -0 "$process" && echo "still running"
+cat dist-desktop/try/log.txt
+kill "$process"

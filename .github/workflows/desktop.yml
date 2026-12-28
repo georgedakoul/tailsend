@@ -1,7 +1,12 @@
-# Builds the Windows and Mac installers, starts each app once and keeps a picture of its window.
-# Started by hand. It publishes nothing.
+# Builds the Windows and Mac installers, then installs and opens each one with a test share that can be
+# downloaded from elsewhere while it is open. Started by hand. It publishes nothing.
 name: desktop
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      codes:
+        description: Three ten-character link codes for the test shares, separated by spaces
+        required: true
 permissions:
   contents: read
 jobs:
@@ -10,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows, runs-on: windows-latest, dx: x86_64-pc-windows-msvc }
-          - { name: mac-apple-silicon, runs-on: macos-latest, dx: aarch64-apple-darwin }
-          - { name: mac-intel, runs-on: macos-15-intel, dx: x86_64-apple-darwin }
+          - { name: windows, runs-on: windows-latest, dx: x86_64-pc-windows-msvc, n: 1 }
+          - { name: mac-apple-silicon, runs-on: macos-latest, dx: aarch64-apple-darwin, n: 2 }
+          - { name: mac-intel, runs-on: macos-15-intel, dx: x86_64-apple-darwin, n: 3 }
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 60
     defaults:
@@ -32,7 +37,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dx" && unzip -q "$(basename "$base").zip" -d "$RUNNER_TEMP/dx"
           dirname "$(find "$RUNNER_TEMP/dx" -name 'dx' -o -name 'dx.exe' | head -1)" >> "$GITHUB_PATH"
       - run: scripts/build-desktop.sh
+      - name: Install and try
+        env:
+          CODES: ${{ inputs.codes }}
+        run: scripts/try-desktop.sh "$(cut -d' ' -f${{ matrix.n }} <<< "$CODES")" 240
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ${{ matrix.name }}
           path: dist-desktop

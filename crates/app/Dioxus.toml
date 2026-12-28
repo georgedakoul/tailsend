@@ -18,6 +18,16 @@ icon = ["icons/32.png", "icons/128.png", "icons/256.png", "icons/512.png", "icon
 depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libxdo3", "libssl3"]
 desktop_template = "icons/tailsend.desktop"
 
+[bundle.macos]
+bundle_name = "TailSend"
+minimum_system_version = "11.0"
+# Signed without an Apple account. Unsigned, a Mac calls the download damaged and offers no way in.
+signing_identity = "-"
+hardened_runtime = false
+
+[bundle.windows]
+icon_path = "icons/icon.ico"
+
 [android]
 min_sdk = 29
 target_sdk = 36

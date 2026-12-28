@@ -16,6 +16,8 @@ arguments=(--platform "$platform" --features desktop --release --out-dir "$PWD/t
 for type in "${types[@]}"; do arguments+=(--package-types "$type"); done
 (cd crates/app && dx bundle "${arguments[@]}")
 
+name=$platform
+if [[ $platform == macos ]]; then name=macos-$(uname -m | sed 's/x86_64/intel/; s/arm64/apple/'); fi
 mkdir -p "$out"
 for type in "${types[@]}"; do
   case $type in
@@ -23,7 +25,7 @@ for type in "${types[@]}"; do
     nsis) extension=exe ;;
     *) extension=$type ;;
   esac
-  cp "$(find "target/$out" -maxdepth 2 -name "*.$extension" | head -1)" "$out/tailsend-$platform.$extension"
+  cp "$(find "target/$out" -maxdepth 2 -name "*.$extension" | head -1)" "$out/tailsend-$name.$extension"
 done
 
 # WebKit starts helper programs from the folder of the system it was built on, which only Debian and
