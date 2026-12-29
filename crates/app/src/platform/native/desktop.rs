@@ -1,5 +1,8 @@
 //! Windows, macOS and Linux.
 
+#[path = "waiting.rs"]
+mod waiting;
+
 use super::nearby::noticed;
 use super::{Offered, RUNTIME, Slot, add, open_link, picture_of, restore, set_picture};
 use dioxus::prelude::spawn;
@@ -32,11 +35,23 @@ pub(super) fn folder() -> Option<&'static PathBuf> {
 pub fn run(app: fn() -> dioxus::prelude::Element) {
     use dioxus::desktop::{Config, LogicalSize, WindowBuilder, icon_from_memory};
 
-    let arguments: Vec<String> = std::env::args().skip(1).map(whole_path).collect();
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .first()
+        .is_some_and(|first| first == waiting::ARGUMENT)
+    {
+        return waiting::wait_for_friends();
+    }
+    arguments = arguments.into_iter().map(whole_path).collect();
     // Two processes with the keys of one share would keep taking its guests from each other.
-    let _only = match claim_folder() {
+    let _only = match claim_folder().or_else(|busy| match busy {
+        None => hand_over(&arguments)
+            .ok_or(None)
+            .inspect(|_| arguments.clear()),
+        reason => Err(reason),
+    }) {
         Ok(lock) => lock,
-        Err(None) => return hand_over(&arguments),
+        Err(None) => return,
         Err(Some(reason)) => {
             rfd::MessageDialog::new()
                 .set_title("TailSend")
@@ -46,7 +61,7 @@ pub fn run(app: fn() -> dioxus::prelude::Element) {
         }
     };
     register_links();
-    restore();
+    restore(true);
     RUNTIME.spawn_blocking(move || {
         open_arguments(arguments);
         take_over_requests();
@@ -61,9 +76,18 @@ pub fn run(app: fn() -> dioxus::prelude::Element) {
         .with_background_color((250, 250, 250, 255));
     // A Mac hands links to the running program instead of starting it with them.
     config = config.with_custom_event_handler(|event, _| {
-        if let dioxus::desktop::tao::event::Event::Opened { urls } = event {
-            urls.iter().for_each(|url| open_link(url.as_str()));
-            RAISE.store(true, Ordering::Relaxed);
+        use dioxus::desktop::tao::event::{Event, WindowEvent};
+        match event {
+            Event::Opened { urls } => {
+                urls.iter().for_each(|url| open_link(url.as_str()));
+                RAISE.store(true, Ordering::Relaxed);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(focused),
+                ..
+            } => super::friends::set_watched(*focused),
+            Event::LoopDestroyed => waiting::take_over(),
+            _ => (),
         }
     });
     if let Some(folder) = folder() {
@@ -107,18 +131,32 @@ const REQUESTS: &str = "requests";
 /// Whether the window should come to the front.
 static RAISE: AtomicBool = AtomicBool::new(false);
 
+/// Passes on what this start was asked to open. Returns the folder's lock if the other TailSend was
+/// only waiting for friends, which makes room for a window.
 #[cfg(feature = "desktop")]
-fn hand_over(arguments: &[String]) {
-    let Some(folder) = folder() else { return };
+fn hand_over(arguments: &[String]) -> Option<File> {
+    let folder = folder()?;
     let name = format!("{}-{}", super::now_ms(), std::process::id());
     let request = folder.join(REQUESTS).join(name);
     let json = serde_json::to_vec(arguments).expect("text always serializes");
     // Written aside first, so that the other side never reads half of it.
     let unfinished = folder.join("request.tmp");
     let written = std::fs::write(&unfinished, json);
-    if let Err(error) = written.and_then(|()| std::fs::rename(&unfinished, request)) {
+    if let Err(error) = written.and_then(|()| std::fs::rename(&unfinished, &request)) {
         eprintln!("telling the open TailSend: {error}");
+        return None;
     }
+    // A window takes the request within a moment. One that is only waiting leaves it and ends.
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(100));
+        if !request.exists() {
+            return None;
+        }
+        if let Ok(lock) = claim_folder() {
+            return Some(lock);
+        }
+    }
+    None
 }
 
 /// Opens what later starts were asked for, until the program ends.
@@ -242,8 +280,13 @@ pub(super) fn reopen(path: &str) -> Option<File> {
     File::open(path).ok()
 }
 
-/// The window is right there, and shows the same as a question.
-pub(super) fn notify(_: &str) {}
+pub(super) fn notify(text: &str) {
+    waiting::notify(text);
+}
+
+pub const CAN_WAIT: bool = true;
+pub(super) use waiting::met_friends;
+pub use waiting::{set_waiting, waits};
 
 /// Creates a file under a free name. Returns it with its place, for [`keep`] or [`discard`].
 pub(super) fn create(folder: Option<&str>, name: &str, _: &str) -> std::io::Result<(File, String)> {

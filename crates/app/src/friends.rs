@@ -54,6 +54,9 @@ pub fn Friends() -> Element {
         if platform::CAN_FIND_NEARBY {
             People {}
         }
+        if platform::CAN_WAIT {
+            Waiting {}
+        }
         section { class: "block",
             h2 { "Add a friend" }
             p { class: "muted", "Let them scan your code, or open the link they send you." }
@@ -156,6 +159,33 @@ fn People() -> Element {
                         i { class: "spinner" }
                         span { class: "muted", "Looking for people who turned this on too" }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Whether friends are heard while the window is closed.
+#[component]
+fn Waiting() -> Element {
+    let mut on = use_signal(platform::waits);
+    rsx! {
+        section { class: "block",
+            label { class: "switch-row",
+                span {
+                    b { "Tell me when TailSend is closed" }
+                    span { class: "muted",
+                        "A small part of it starts with this computer and shows a notification when a friend sends you something. Your own shares still pause."
+                    }
+                }
+                input {
+                    r#type: "checkbox",
+                    role: "switch",
+                    checked: on(),
+                    onchange: move |_| {
+                        on.toggle();
+                        platform::set_waiting(on());
+                    },
                 }
             }
         }

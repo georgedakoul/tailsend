@@ -16,6 +16,10 @@ const MAX_FRIENDS: usize = 60;
 /// Unanswered requests from strangers. More than this is somebody's idea of a joke.
 const MAX_ASKING: usize = 20;
 const MAX_OFFERS: usize = 50;
+/// Seconds to wait after each failed visit. The shared relays lose an attempt now and then, and the
+/// site may remember for a minute that a new friend had no address yet. A friend who is away hears
+/// of the news when they come back and visit.
+pub const RETRIES: [u32; 7] = [3, 5, 10, 20, 40, 80, 160];
 
 /// How a person introduces themselves.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -145,6 +149,9 @@ pub enum Greeting {
         answers: Vec<(u64, bool)>,
         /// There is something new here, so please visit me too.
         news: bool,
+        /// What I offer, so that one visit is enough. Versions before 0.6 do not send it.
+        #[serde(default)]
+        offers: Option<Vec<Offer>>,
     },
 }
 
@@ -239,8 +246,14 @@ impl Book {
     pub fn apply(&mut self, change: Change) -> Vec<String> {
         match change {
             Change::Me(person) => {
+                let new_photo = self.me.photo != person.photo;
                 self.me = person;
-                Vec::new()
+                // A name arrives letter by letter, so that waits for the next visit.
+                if !new_photo {
+                    return Vec::new();
+                }
+                let friends = self.friends.iter().filter(|f| f.bond == Bond::Friends);
+                friends.map(|friend| friend.code.clone()).collect()
             }
             Change::Ask(card) => {
                 let known = self.friend(&card.code).map(|friend| friend.bond);
@@ -338,6 +351,7 @@ impl Book {
                 friends,
                 answers,
                 news,
+                offers,
             } => {
                 let (stranger, mine) = (self.card_for(false), self.card());
                 let friend = self.friends.iter_mut().find(|f| f.known.contains(&token));
@@ -349,26 +363,41 @@ impl Book {
                     friend.bond = Bond::Friends;
                 }
                 let (code, is_friend) = (friend.code.clone(), friend.bond == Bond::Friends);
-                let mut offers = Vec::new();
-                for (id, share) in &mut self.mine {
-                    if let (true, Some(answer)) = (is_friend, share.answers.get_mut(&code)) {
-                        if let Some((_, accept)) = answers.iter().find(|(share, _)| share == id) {
-                            *answer = Some(*accept);
-                        }
-                        offers.extend(share.offer.as_ref().map(|offer| match answer {
-                            Some(true) => offer.clone(),
-                            _ => offer.teaser(),
-                        }));
+                let told = offers.is_some();
+                if let (true, Some(offers)) = (is_friend, offers) {
+                    friend.offered(offers);
+                }
+                for (id, accept) in answers.iter().filter(|_| is_friend) {
+                    let share = self.mine.get_mut(id);
+                    if let Some(answer) = share.and_then(|share| share.answers.get_mut(&code)) {
+                        *answer = Some(*accept);
                     }
                 }
+                let offers = if is_friend {
+                    self.offers_for(&code)
+                } else {
+                    Vec::new()
+                };
                 let welcome = Welcome::Synced {
                     card: if is_friend { mine } else { stranger },
                     friends: is_friend,
                     offers,
                 };
-                (welcome, (news && is_friend).then_some(code))
+                (welcome, (news && is_friend && !told).then_some(code))
             }
         }
+    }
+
+    /// My shares for a friend, with no more than they have accepted.
+    fn offers_for(&self, code: &str) -> Vec<Offer> {
+        let offers = self.mine.values().filter_map(|share| {
+            let (answer, offer) = (share.answers.get(code)?, share.offer.as_ref()?);
+            Some(match answer {
+                Some(true) => offer.clone(),
+                _ => offer.teaser(),
+            })
+        });
+        offers.collect()
     }
 
     fn asked_by(&mut self, token: String, card: Card) {
@@ -425,8 +454,21 @@ impl Book {
                     .filter_map(|received| Some((received.offer.id, received.answer?)))
                     .collect(),
                 news,
+                offers: (bond == Bond::Friends).then(|| self.offers_for(code)),
             },
         })
+    }
+
+    /// Whether a visit has to go on after this greeting: a request is followed by a real visit, and
+    /// someone who became a friend meanwhile may now have my photo and folders.
+    fn has_more(&self, code: &str, said: &Greeting) -> bool {
+        match said {
+            Greeting::Befriend { .. } => true,
+            Greeting::Sync { friends, .. } => {
+                !friends && self.friend(code).is_some_and(|f| f.bond == Bond::Friends)
+            }
+            Greeting::Card => false,
+        }
     }
 
     /// Takes in what a friend answered on a visit.
@@ -452,24 +494,31 @@ impl Book {
                 if friends && friend.bond == Bond::Asked {
                     friend.bond = Bond::Friends;
                 }
-                let before = std::mem::take(&mut friend.offers);
-                for mut offer in offers.into_iter().take(MAX_OFFERS) {
-                    let answered = before.iter().find(|old| old.offer.id == offer.id);
-                    let answer = answered.and_then(|old| old.answer);
-                    let readable = matches!(
-                        Link::parse(&offer.link),
-                        Some(Link::Code(_) | Link::Address(_))
-                    );
-                    // A sender that does not wait for the answer is not listened to.
-                    if answer != Some(true) || !readable {
-                        offer = offer.teaser();
-                    }
-                    offer.name = display_name(&offer.name);
-                    offer.cover = offer.cover.filter(|cover| picture_url(cover).is_some());
-                    friend.offers.push(Received { offer, answer });
-                }
+                friend.offered(offers);
             }
             Welcome::Card(_) => (),
+        }
+    }
+}
+
+impl Friend {
+    /// Takes in what they share with me now.
+    fn offered(&mut self, offers: Vec<Offer>) {
+        let before = std::mem::take(&mut self.offers);
+        for mut offer in offers.into_iter().take(MAX_OFFERS) {
+            let answered = before.iter().find(|old| old.offer.id == offer.id);
+            let answer = answered.and_then(|old| old.answer);
+            let readable = matches!(
+                Link::parse(&offer.link),
+                Some(Link::Code(_) | Link::Address(_))
+            );
+            // A sender that does not wait for the answer is not listened to.
+            if answer != Some(true) || !readable {
+                offer = offer.teaser();
+            }
+            offer.name = display_name(&offer.name);
+            offer.cover = offer.cover.filter(|cover| picture_url(cover).is_some());
+            self.offers.push(Received { offer, answer });
         }
     }
 }
@@ -502,10 +551,12 @@ pub async fn sync<C: Circle>(circle: &C, code: &str, news: bool) -> Result<()> {
     let mut wire = Wire::new(circle.reach(code).await?);
     // Asked again, because connecting takes seconds in which something may have changed.
     while let Some(greeting) = circle.with(|book| book.greeting(code, news)) {
-        let first = matches!(greeting, Greeting::Befriend { .. });
         let welcome = ask(&mut wire, &greeting).await?;
-        circle.with(|book| book.welcomed(code, welcome));
-        if !first {
+        let more = circle.with(|book| {
+            book.welcomed(code, welcome);
+            book.has_more(code, &greeting)
+        });
+        if !more {
             break;
         }
     }
@@ -554,11 +605,10 @@ mod tests {
         let code = to.code.clone();
         let mut back = None;
         while let Some(greeting) = from.greeting(&code, news) {
-            let first = matches!(greeting, Greeting::Befriend { .. });
             let (welcome, friend) = to.greeted(sent(&greeting));
             back = friend;
             from.welcomed(&code, sent(&welcome));
-            if !first {
+            if !from.has_more(&code, &greeting) {
                 break;
             }
         }
@@ -610,8 +660,9 @@ mod tests {
         // Bob hears of it on his own next visit, even if Ann's never arrived.
         visit(&mut bob, &mut ann, false);
         assert_eq!(bob.friends[0].bond, Bond::Friends);
-        visit(&mut bob, &mut ann, false);
+        // The same visit brings both photos, because there may not be another one for long.
         assert!(ann.friends[0].person.photo.is_some());
+        assert!(bob.friends[0].person.photo.is_some());
     }
 
     #[test]
@@ -627,8 +678,8 @@ mod tests {
         assert!(ann.apply(invite(7, true)).is_empty());
         assert_eq!(ann.apply(Change::Offer(offer(7))), [&*b]);
         ann.apply(Change::Offer(offer(8)));
-        assert_eq!(visit(&mut ann, &mut bob, true), Some(a.clone()));
-        visit(&mut bob, &mut ann, false);
+        // One visit is enough. Bob does not have to reach Ann to hear of it.
+        assert_eq!(visit(&mut ann, &mut bob, true), None);
         let received = &bob.friend(&a).unwrap().offers;
         assert_eq!(received.len(), 1, "share 8 is not for Bob");
         assert_eq!((received[0].offer.id, received[0].answer), (7, None));
@@ -652,8 +703,27 @@ mod tests {
         assert_eq!(bob.for_storage().friends[0].offers[0].offer.cover, None);
 
         assert_eq!(ann.apply(Change::Close(7)), [&*b]);
-        visit(&mut bob, &mut ann, false);
+        visit(&mut ann, &mut bob, true);
         assert!(bob.friend(&a).unwrap().offers.is_empty());
+    }
+
+    #[test]
+    fn a_new_photo_is_told_at_once_and_a_new_name_is_not() {
+        let (mut ann, bob) = friends();
+        let mut me = ann.me.clone();
+        me.name = "Anna".into();
+        assert!(ann.apply(Change::Me(me.clone())).is_empty());
+        me.photo = Some("BBBB".into());
+        assert_eq!(ann.apply(Change::Me(me)), [bob.code]);
+    }
+
+    #[test]
+    fn an_older_version_is_still_asked_to_visit() {
+        let (mut ann, bob) = friends();
+        let mut old = serde_json::to_value(bob.greeting(&ann.code, true).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("offers");
+        let (_, back) = ann.greeted(serde_json::from_value(old).unwrap());
+        assert_eq!(back, Some(bob.code));
     }
 
     #[test]

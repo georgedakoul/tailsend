@@ -101,6 +101,14 @@ pub(super) fn shares_changed() {
 }
 
 /// Shows a message outside the app.
+/// The service already runs while there is something to run for.
+pub(super) fn met_friends() {}
+pub const CAN_WAIT: bool = false;
+pub fn waits() -> bool {
+    false
+}
+pub fn set_waiting(_: bool) {}
+
 pub(super) fn notify(text: &str) {
     call("notify", Some(text));
 }
@@ -231,7 +239,7 @@ extern "system" fn Java_dev_dioxus_main_Bridge_attach(
         && ANDROID.set(android).is_ok()
     {
         use_system_certificates();
-        restore();
+        restore(true);
     }
 }
 

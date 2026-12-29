@@ -10,13 +10,14 @@ use std::cell::{Cell, RefCell};
 use std::io::{Error, ErrorKind, Result};
 use std::rc::Rc;
 use tailsend_core::bridge::{FromWorker, ToWorker};
-use tailsend_core::{Client, Entry, Link, PORT, Road, Unfinished, fetch};
+use tailsend_core::{Client, Entry, Kept, Link, PORT, Road, Unfinished, fetch};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 struct Visit {
     finder: Finder,
     entries: RefCell<Vec<Entry>>,
+    kept: RefCell<Kept>,
     /// Counts saves, so that a cancelled one can notice it is no longer current.
     save: Cell<u32>,
 }
@@ -35,6 +36,7 @@ impl Guest {
         let visit = Rc::new(Visit {
             finder: Finder::new(&link),
             entries: RefCell::default(),
+            kept: RefCell::default(),
             save: Cell::new(0),
         });
         let (browse, requests) = unbounded();
@@ -122,12 +124,25 @@ async fn browse(
             None => return Ok(None),
         },
         ToWorker::View(id) => {
-            client.file(id, 0).await?;
-            while let Some(data) = client.next().await? {
-                parts.push(&Uint8Array::from(&data[..]));
+            let entry = visit.entries.borrow().get(id).cloned();
+            let Some(entry) = entry else { return Ok(None) };
+            let here = visit.kept.borrow_mut().open(id);
+            if here < entry.size {
+                client.file(id, here).await?;
+                while let Some(data) = client.next().await? {
+                    if !visit.kept.borrow_mut().add(id, &data) {
+                        // The rest of the file is still in this connection.
+                        *slot = None;
+                        return Ok(None);
+                    }
+                }
             }
-            let mime = visit.entries.borrow().get(id).map(|e| e.mime.clone());
-            mime.unwrap_or_default()
+            let kept = visit.kept.borrow();
+            let Some(data) = kept.get(id) else {
+                return Ok(None);
+            };
+            parts.push(&Uint8Array::from(data));
+            entry.mime
         }
         _ => return Ok(None),
     };
@@ -168,7 +183,8 @@ async fn save_one(
         post(&FromWorker::Progress { id, bytes }, None);
         visit.save.get() == current
     };
-    match fetch(visit, client, (id, entry.size), &mut sink, report).await {
+    let have = visit.kept.borrow_mut().for_save(id, entry.size);
+    match fetch(visit, client, (id, entry.size), &have, &mut sink, report).await {
         Ok(()) => sink.finish(entry).await,
         Err(stop) => {
             sink.discard().await;

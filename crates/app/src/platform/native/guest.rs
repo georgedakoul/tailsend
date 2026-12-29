@@ -8,7 +8,9 @@ use std::io::{Error, ErrorKind, Result, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tailsend_core::{Client, Entry, Folder, Link, PORT, Road, Sink, Unfinished, fetch, safe_name};
+use tailsend_core::{
+    Client, Entry, Folder, Kept, Link, PORT, Road, Sink, Unfinished, fetch, safe_name,
+};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::super::Heard;
@@ -27,6 +29,7 @@ enum Want {
 struct Visit {
     link: Link,
     folder: Mutex<Folder>,
+    kept: Mutex<Kept>,
     browse: UnboundedSender<Want>,
     /// Counts saves, so that a cancelled one can notice it is no longer current.
     save: AtomicU64,
@@ -49,6 +52,7 @@ pub fn open_folder(link: &Link) {
     let visit = Arc::new(Visit {
         link: link.clone(),
         folder: Mutex::default(),
+        kept: Mutex::default(),
         browse,
         save: AtomicU64::new(0),
     });
@@ -171,7 +175,10 @@ async fn browse(
             Ok(jpeg.map(|jpeg| Heard::Thumb(id, picture_of(&jpeg).to_string())))
         }
         Want::Picture(id) => {
-            let mime = lock(&visit.folder).files.get(id).map(|f| f.mime.clone());
+            let entry = lock(&visit.folder).files.get(id).cloned();
+            let Some(Entry { mime, size, .. }) = entry else {
+                return Ok(None);
+            };
             // The type becomes part of an address in the page, so only known ones may.
             let known = [
                 "image/jpeg",
@@ -180,15 +187,26 @@ async fn browse(
                 "image/gif",
                 "image/avif",
             ];
-            let Some(mime) = known.iter().find(|known| mime.as_deref() == Some(known)) else {
+            let Some(mime) = known.iter().find(|known| mime == **known) else {
                 return Ok(None);
             };
-            let mut bytes = Vec::new();
-            client.file(id, 0).await?;
-            while let Some(data) = client.next().await? {
-                bytes.extend(data);
+            let here = lock(&visit.kept).open(id);
+            if here < size {
+                client.file(id, here).await?;
+                while let Some(data) = client.next().await? {
+                    if !lock(&visit.kept).add(id, &data) {
+                        // The rest of the file is still in this connection.
+                        *slot = None;
+                        return Ok(None);
+                    }
+                }
             }
-            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let Some(data) = lock(&visit.kept)
+                .get(id)
+                .map(|data| base64::engine::general_purpose::STANDARD.encode(data))
+            else {
+                return Ok(None);
+            };
             let url = format!("data:{mime};base64,{data}");
             Ok(Some(Heard::Picture(id, url)))
         }
@@ -230,7 +248,8 @@ async fn save_one(
         visit.tell(Heard::Progress { id, bytes });
         visit.save.load(Ordering::Relaxed) == current
     };
-    let result = match fetch(visit, client, (id, entry.size), &mut disk, report).await {
+    let have = lock(&visit.kept).for_save(id, entry.size);
+    let result = match fetch(visit, client, (id, entry.size), &have, &mut disk, report).await {
         Ok(()) => disk.0.sync_all(),
         Err(Unfinished::Failed(error)) => Err(error),
         Err(Unfinished::Cancelled) => Err(ErrorKind::Interrupted.into()),

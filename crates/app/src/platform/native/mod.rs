@@ -250,8 +250,8 @@ impl Live {
     }
 }
 
-/// Brings back what an earlier run of the app was sharing.
-fn restore() {
+/// Brings back what an earlier run of the app knew. Its shares open again only if `serve` says so.
+fn restore(serve: bool) {
     let profile = saved::read_profile().unwrap_or_else(|| {
         let profile = Profile::invent();
         saved::write_profile(&profile);
@@ -272,7 +272,7 @@ fn restore() {
         data.state.shares = all.iter().map(Saved::share).collect();
     });
     friends::restore();
-    if all.is_empty() {
+    if all.is_empty() || !serve {
         return;
     }
     RUNTIME.spawn_blocking(move || {

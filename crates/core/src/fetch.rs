@@ -24,16 +24,25 @@ pub enum Unfinished {
 
 /// Receives a whole file, and continues after a broken connection from where it stood.
 ///
-/// `slot` keeps the connection for the next file. `report` hears how many bytes have arrived, and
+/// `have` is the part of the file that is here already. `slot` keeps the connection for the next file. `report` hears how many bytes have arrived, and
 /// returns whether to go on.
 pub async fn fetch<R: Road, S: Sink>(
     road: &R,
     slot: &mut Option<Client<R::Conn>>,
     (id, size): (usize, u64),
+    have: &[u8],
     sink: &mut S,
     mut report: impl FnMut(u64) -> bool,
 ) -> std::result::Result<(), Unfinished> {
-    let mut bytes = 0;
+    // More than the whole cannot be right, and then none of it is trusted.
+    let have = if have.len() as u64 > size { &[] } else { have };
+    let mut bytes = have.len() as u64;
+    if !have.is_empty() {
+        sink.write(have).await.map_err(Unfinished::Failed)?;
+        if !report(bytes) {
+            return Err(Unfinished::Cancelled);
+        }
+    }
     let mut attempts = 0;
     let mut reported = 0;
     while bytes < size {
@@ -171,27 +180,44 @@ mod tests {
         }
     }
 
-    async fn run(allowance: usize, stop_at: u64) -> (Vec<u8>, bool, u32) {
+    async fn run(have: usize, allowance: usize, stop_at: u64) -> (Vec<u8>, bool, u32) {
         let road = Bumpy {
             dials: Cell::new(0),
             allowance,
         };
         let mut sink = Vec::new();
-        let result = fetch(&road, &mut None, (0, 50_000), &mut sink, |n| n < stop_at).await;
+        let have: Vec<u8> = (0..have).map(|n| n as u8).collect();
+        let result = fetch(&road, &mut None, (0, 50_000), &have, &mut sink, |n| {
+            n < stop_at
+        })
+        .await;
         (sink, result.is_ok(), road.dials.get())
     }
 
     #[tokio::test]
     async fn a_file_survives_broken_connections_byte_for_byte() {
-        let (data, complete, dials) = run(20_000, u64::MAX).await;
+        let (data, complete, dials) = run(0, 20_000, u64::MAX).await;
         assert!(complete && dials > 3);
         assert!(data.iter().enumerate().all(|(n, byte)| *byte == n as u8));
         assert_eq!(data.len(), 50_000);
     }
 
     #[tokio::test]
+    async fn what_is_here_already_is_not_fetched_again() {
+        let whole: Vec<u8> = (0..50_000).map(|n| n as u8).collect();
+        // The connection breaks after 21000 bytes, so only the missing 20000 fit through.
+        let (data, complete, dials) = run(30_000, 21_000, u64::MAX).await;
+        assert!(complete && data == whole);
+        assert_eq!(dials, 1);
+        let (data, complete, dials) = run(50_000, 0, u64::MAX).await;
+        assert!(complete && data == whole);
+        assert_eq!(dials, 0);
+        assert!(run(50_001, usize::MAX, u64::MAX).await.0 == whole);
+    }
+
+    #[tokio::test]
     async fn it_gives_up_when_nothing_arrives_and_stops_when_told() {
-        assert!(!run(0, u64::MAX).await.1);
-        assert!(!run(usize::MAX, 10).await.1);
+        assert!(!run(0, 0, u64::MAX).await.1);
+        assert!(!run(0, usize::MAX, 10).await.1);
     }
 }

@@ -20,6 +20,8 @@ const RENEW_LINK: Duration = Duration::from_secs(12 * 3600);
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// Whether the person can see the app. Nobody is visited for a screen that is off.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
+/// Whether the person would notice something new in the window by themselves.
+static WATCHED: AtomicBool = AtomicBool::new(true);
 static WAKE: Notify = Notify::const_new();
 static ADDRESS: Mutex<Option<String>> = Mutex::new(None);
 
@@ -50,7 +52,7 @@ impl Circle for Here {
 
 /// Tells someone who is not looking at the app that a friend wants something.
 fn announce(before: &Book, after: &Book) {
-    if VISIBLE.load(Ordering::Relaxed) {
+    if WATCHED.load(Ordering::Relaxed) {
         return;
     }
     let waiting = |book: &Book| {
@@ -99,14 +101,20 @@ pub fn meet() {
             book.identity = keys.iter().map(|byte| format!("{byte:02x}")).collect();
         }
     });
+    system::met_friends();
     RUNTIME.spawn(run());
 }
 
 /// The native app met its friends when it started.
 pub fn meet_again() {}
 
+pub fn set_watched(watched: bool) {
+    WATCHED.store(watched, Ordering::Relaxed);
+}
+
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn set_visible(visible: bool) {
+    set_watched(visible);
     let before = VISIBLE.swap(visible, Ordering::Relaxed);
     if visible && !before {
         WAKE.notify_one();
@@ -157,14 +165,12 @@ pub fn address() -> Option<String> {
 fn visit(codes: Vec<String>, news: bool) {
     for code in codes {
         RUNTIME.spawn(async move {
-            // The shared relays lose an attempt now and then. A friend who is away hears of it
-            // when they come back and visit.
-            for _ in 0..if news { 3 } else { 1 } {
+            for pause in friends::RETRIES {
                 let visit = friends::sync(&Here, &code, news);
                 if matches!(tokio::time::timeout(PATIENCE, visit).await, Ok(Ok(()))) {
                     return;
                 }
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                tokio::time::sleep(Duration::from_secs(pause.into())).await;
             }
         });
     }

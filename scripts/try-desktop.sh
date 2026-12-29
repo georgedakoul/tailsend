@@ -100,3 +100,81 @@ picture link
 kill -0 "$process" && echo "still running"
 cat dist-desktop/try/log.txt
 kill "$process"
+sleep 5
+
+# A friend sends something while the window is closed. This computer's own folder belongs to the one
+# who hears of it, and TAILSEND_DATA to the one who sends.
+export TAILSEND_DATA=${TAILSEND_DATA/try-data/try-friend}
+if [[ $(uname -s) == Darwin ]]; then
+  own=$HOME/Library/Application\ Support/tailsend
+  person() { open -n --stdout "$log" --stderr "$log" "$@" /Applications/TailSend.app; }
+  leave() { osascript -e 'tell application "TailSend" to quit'; }
+  processes() { ps -axo pid,rss,args | grep "[M]acOS/tailsend"; cat ~/Library/LaunchAgents/dev.koulouris.tailsend.plist; }
+  sender() { person --env TAILSEND_DATA="$TAILSEND_DATA"; }
+  click() { person; }
+else
+  own=$(cygpath "$LOCALAPPDATA")/tailsend
+  person() { (unset TAILSEND_DATA; "$app" >> "$log" 2>&1 &) }
+  leave() { MSYS_NO_PATHCONV=1 taskkill /IM tailsend.exe; }
+  processes() {
+    powershell -Command "Get-CimInstance Win32_Process -Filter \"name='tailsend.exe'\" | Format-List ProcessId,WorkingSetSize,CommandLine; Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' | Format-List TailSend"
+  }
+  sender() { "$app" >> "$log" 2>&1 & }
+  # What a click on the notification starts.
+  click() { (unset TAILSEND_DATA; powershell -Command "Start-Process 'tailsend://open/'"); }
+fi
+export OWN=$own
+[[ $(uname -s) == Darwin ]] || OWN=$(cygpath -w "$own")
+"$python" - <<'PY'
+import json, os, pathlib, secrets
+letters = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+code = lambda: "".join(secrets.choice(letters) for _ in range(10))
+here, there, token = code(), code(), secrets.token_hex(16)
+photo = pathlib.Path("crates/app/assets/photos/village.jpg").resolve()
+def settle(folder, name, mine_code, other, other_code, mine):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "introduced").touch()
+    (folder / "profile.json").write_text(json.dumps({"name": name, "photo": None}))
+    (folder / "friends.json").write_text(json.dumps({
+        "code": mine_code, "owner": secrets.token_hex(16), "identity": secrets.token_hex(64),
+        "me": {"name": name, "photo": None}, "mine": mine, "removed": [],
+        "friends": [{"code": other_code, "person": {"name": other, "photo": None}, "bond": "Friends",
+                     "token": token, "known": [token], "delivered": True, "offers": []}],
+    }))
+settle(pathlib.Path(os.environ["OWN"]), "Laptop", here, "Maria", there, {})
+friend = pathlib.Path(os.environ["TAILSEND_DATA"])
+settle(friend, "Maria", there, "Laptop", here, {"1": {"offer": None, "answers": {here: None}}})
+(friend / "shares" / "1").mkdir(parents=True)
+(friend / "shares" / "1" / "share.json").write_text(json.dumps({
+    "id": 1,
+    "folder": {"name": "Naxos", "files": [{"name": photo.name, "size": photo.stat().st_size, "mime": "image/jpeg"}],
+               "cover": None, "sender": {"name": "Maria", "photo": None}, "ends": None},
+    "uris": [str(photo)], "key": list(secrets.token_bytes(32)), "preshared_key": list(secrets.token_bytes(32)),
+    "code": code(), "owner": secrets.token_hex(16),
+}))
+PY
+person
+sleep 20
+echo "== open:"; processes || true
+leave
+sleep 12
+echo "== closed:"; processes || true
+picture closed
+sender
+heard=
+for second in $(seq 150); do
+  sleep 1
+  if "$python" -c 'import json, os; raise SystemExit(not json.load(open(os.path.join(os.environ["OWN"], "friends.json")))["friends"][0]["offers"])' 2>/dev/null; then
+    heard=$second
+    break
+  fi
+done
+echo "== heard after: ${heard:-never}"
+sleep 2
+picture notification
+click
+sleep 20
+picture question
+processes || true
+cat "$log"
+test -n "$heard"

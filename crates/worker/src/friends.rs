@@ -11,7 +11,7 @@ use std::io::{Error, Result};
 use std::pin::pin;
 use std::rc::Rc;
 use tailsend_core::bridge::FromWorker;
-use tailsend_core::friends::{Book, Change, Circle, look, sync, welcome};
+use tailsend_core::friends::{Book, Change, Circle, RETRIES, look, sync, welcome};
 use tailsend_core::{Code, FRIENDS_PORT, Locker};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
@@ -66,13 +66,11 @@ impl Friends {
         for code in codes {
             let friends = self.clone();
             spawn_local(async move {
-                // The shared relays lose an attempt now and then. A friend who is away hears of it
-                // when they come back and visit.
-                for _ in 0..if news { 3 } else { 1 } {
+                for pause in RETRIES {
                     if in_time(sync(&friends, &code, news)).await.is_ok() {
                         return;
                     }
-                    TimeoutFuture::new(10_000).await;
+                    TimeoutFuture::new(pause * 1000).await;
                 }
             });
         }

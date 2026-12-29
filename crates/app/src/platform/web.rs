@@ -23,6 +23,7 @@ const FRIENDS: &str = "tailsend-friends";
 pub const VIEW_LIMIT: u64 = 60_000_000;
 /// Browsers may not send Bluetooth signals.
 pub const CAN_FIND_NEARBY: bool = false;
+pub const CAN_WAIT: bool = false;
 const PICTURE_SIDE: f64 = 360.0;
 
 #[derive(Default)]
@@ -488,6 +489,12 @@ pub fn pick() {
 pub fn pick_media() {
     choose("image/*,video/*", true, add);
 }
+
+pub fn waits() -> bool {
+    false
+}
+
+pub fn set_waiting(_: bool) {}
 
 pub fn has_gallery() -> bool {
     let touch = window().match_media("(pointer: coarse)").ok().flatten();

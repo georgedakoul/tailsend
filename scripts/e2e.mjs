@@ -164,6 +164,19 @@ assert.equal(await guest.locator(".stage img").evaluate((image) => image.decode(
 await shot(guest, "viewer");
 await guest.keyboard.press("Escape");
 
+// Saving a picture that was looked at must not send it a second time.
+const sent = () => host.locator("dt", { hasText: "Sent" }).locator("xpath=../dd").innerText();
+await host.waitForTimeout(1500);
+const sentOnce = await sent();
+assert.notEqual(sentOnce, "0 B");
+await guest.getByRole("checkbox", { name: "Select Portrait.jpg" }).click();
+const looked = guest.waitForEvent("download");
+await guest.getByRole("button", { name: "Downloads" }).click();
+assert.equal(sha(readFileSync(await (await looked).path())), sha(files["Portrait.jpg"]));
+await host.waitForTimeout(1500);
+assert.equal(await sent(), sentOnce, "a picture travelled twice");
+await guest.getByRole("checkbox", { name: "Select Portrait.jpg" }).click();
+
 // One selected file through Downloads.
 await guest.getByRole("checkbox", { name: "Select Sunset.jpg" }).click();
 await shot(guest, "selected");

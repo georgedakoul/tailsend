@@ -4912,6 +4912,7 @@ checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -7343,13 +7344,14 @@ dependencies = [
 
 [[package]]
 name = "tailsend"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "arboard",
  "base64 0.22.1",
  "ble-peripheral-rust",
  "btleplug",
+ "dbus",
  "dioxus",
  "dirs",
  "futures-util",
@@ -7358,6 +7360,7 @@ dependencies = [
  "jni 0.21.1",
  "js-sys",
  "mime_guess",
+ "objc2-foundation 0.3.2",
  "qrcode 0.14.1",
  "reqwest",
  "rfd",
@@ -7371,12 +7374,13 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "webbrowser",
+ "windows 0.62.2",
  "windows-registry",
 ]
 
 [[package]]
 name = "tailsend-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.2.17",
@@ -7389,7 +7393,7 @@ dependencies = [
 
 [[package]]
 name = "tailsend-worker"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "futures-channel",
  "futures-util",
