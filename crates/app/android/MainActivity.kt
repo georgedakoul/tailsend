@@ -19,6 +19,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -49,6 +50,9 @@ import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import dev.koulouris.tailsend.R
@@ -326,9 +330,22 @@ object Bridge {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) name = it.getString(0) ?: name
         }
+        if (uri.authority == MediaStore.AUTHORITY && uri.pathSegments.firstOrNull()?.startsWith("picker") == true) {
+            name = nameByDate(resolver, uri, name)
+        }
         val file = seekable(context, uri)
         val size = Os.fstat(file.fileDescriptor).st_size
         picked(uri.toString(), file.detachFd(), name, resolver.getType(uri) ?: "", size, thumbnail(context, uri))
+    }
+
+    /** The photo picker keeps real names to itself and gives a number, which would tell nobody anything. */
+    private fun nameByDate(resolver: ContentResolver, uri: Uri, name: String): String {
+        val taken = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        } ?: return name
+        val kind = if (resolver.getType(uri)?.startsWith("video/") == true) "VID" else "IMG"
+        val date = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date(taken))
+        return "${kind}_$date.${name.substringAfterLast('.', "jpg")}"
     }
 
     /** A descriptor for a file of an earlier run, or -1 when it is gone. */

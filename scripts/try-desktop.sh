@@ -80,6 +80,15 @@ fi
 picture window
 sleep "$seconds"
 picture later
+# What a browser does when someone presses "Open in the app". The running app has to come forward with
+# the folder, here its own.
+if [[ $(uname -s) == Darwin ]]; then
+  open "tailsend://open/#$code"
+else
+  powershell -Command "Start-Process 'tailsend://open/#$code'"
+fi
+sleep 20
+picture link
 kill -0 "$process" && echo "still running"
 cat dist-desktop/try/log.txt
 kill "$process"

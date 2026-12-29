@@ -141,6 +141,7 @@ assert.match(link, /^https:\/\/tailsend\.koulouris\.dev\/#[1-9A-HJ-NP-Za-km-z]{1
 const guest = await open(origin + "/" + new URL(link).hash, phone);
 await guest.getByRole("heading", { name: "5 files" }).waitFor({ timeout: 40_000 });
 await guest.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 30_000 });
+await guest.getByRole("button", { name: "Open in the app" }).waitFor();
 await shot(guest, "received");
 assert.equal(await guest.getByText("Choose anything").count(), 0, "a recipient sees no tour");
 await guest.getByRole("heading", { name: "Νάξος 2026" }).waitFor();
@@ -357,6 +358,7 @@ async function iphone() {
   phone.on("console", (message) => message.type() === "error" && errors.push(`iphone: ${message.text()}`));
   await phone.goto(origin + "/" + new URL(link).hash);
   await phone.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 60_000 });
+  assert.equal(await phone.getByRole("button", { name: "Open in the app" }).count(), 0, "an iPhone has no app to open");
   await phone.getByRole("button", { name: "Save all" }).click();
   await phone.getByText("5 files ready.").waitFor({ timeout: 600_000 });
   await shot(phone, "iphone-ready");
@@ -375,7 +377,9 @@ async function iphone() {
   await sender.getByRole("button", { name: "Skip" }).click();
   await sender.getByRole("button", { name: "New share" }).click();
   const chooser = sender.waitForEvent("filechooser");
-  await sender.getByRole("button", { name: "Choose files" }).click();
+  // A phone chooses between its photos and other files.
+  await sender.getByRole("button", { name: "Gallery" }).waitFor();
+  await sender.getByRole("button", { name: "Files" }).click();
   await (await chooser).setFiles(join(folder, "Portrait.jpg"));
   await sender.getByRole("button", { name: "Create link" }).click();
   const shown = await sender.locator(".link").innerText({ timeout: 40_000 });
