@@ -1,5 +1,7 @@
 # Friends talk directly, and nothing arrives before it is accepted
 
+On a PC, ADR 0007 changes what happens while the app is closed.
+
 Two friends' devices visit each other over Tailcat and compare notes. The site only holds an encrypted
 address behind each person's permanent code, as it does for shares, so no server knows who is friends
 with whom or what they offer. The price is that a friend whose app is closed hears of a folder when

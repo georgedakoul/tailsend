@@ -31,7 +31,9 @@ the link or show the QR code. You can have several shares open at once and stop 
 page, by opening their link, or with **Visible nearby**, which finds people around you over Bluetooth
 in the Android and desktop apps. They have to accept first. Then choose them when you make a share,
 and they are asked again: they see who offers how many files, and nothing else until they accept. You
-see their answer on the share. Accepted folders appear under Shared with you.
+see their answer on the share. Accepted folders appear under Shared with you. On a computer a small part
+of TailSend waits for friends after you close the window, starts with the computer, and shows a
+notification when one of them sends you something. A switch on the Friends page turns that off.
 
 **Your profile** is a name and a photo that people see on your shares. It starts with an invented name
 and is kept only on your device.
@@ -125,8 +127,8 @@ sequenceDiagram
 
 ## Limits worth knowing
 
-- **A friend with TailSend closed is asked later,** when they open it. There are no push notifications,
-  because those need a server that knows both of you.
+- **A friend whose phone has TailSend closed is asked later,** when they open it. There are no push
+  notifications, because those need a server that knows both of you. A computer that is on hears at once.
 - **Friends of a browser live in that browser.** Clearing its data clears them, and one tab at a time
   can use them.
 - **Visible nearby needs Bluetooth on both sides,** and no browser has it, so an iPhone uses the QR code

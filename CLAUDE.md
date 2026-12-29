@@ -5,7 +5,7 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 20, 8 and 4 passed.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 25, 9 and 4 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.
@@ -35,6 +35,8 @@ design, `docs/adr/` the decisions.
 - The page's security policy forbids `eval`. `document::eval`, `document::Title` and similar Dioxus
   helpers use it on the web and stop the whole interface. The end-to-end test catches this.
 - `dx`, the `dioxus` crate and `wasm-bindgen` need matching versions: 0.7.10, 0.7.10, `Cargo.lock`.
+- On a PC a process without a window (`--wait-for-friends`, ADR 0007) may hold the lock on the app's folder. It ends
+  when a window asks for it. With `TAILSEND_DATA` set, nothing is registered to start with the computer.
 - Closing the Android window ends the process, which the window library does. The service then starts
   a new one, and `platform/native/saved.rs` brings the shares back with the same link.
 - `tailsend://` links are registered in a different place on each system: `AndroidManifest.xml`, `complete_dmg`
