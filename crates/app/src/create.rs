@@ -1,5 +1,6 @@
 use crate::friends::Invited;
 use crate::platform::{self, Slot};
+use crate::support::Agree;
 use crate::widgets::{Files, FolderPicture, Icon, Symbol};
 use crate::{Page, Ui, format};
 use dioxus::prelude::*;
@@ -90,6 +91,7 @@ pub fn Create() -> Element {
         Files { files: draft.files.clone(), on_remove: platform::remove }
         div { class: "dock",
             button { class: "primary big", onclick: move |_| ui.replace(Page::Share(platform::start())), "Create link" }
+            Agree { action: "creating a link" }
         }
     }
 }

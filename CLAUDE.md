@@ -5,12 +5,14 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 19, 8 and 3 passed.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 19, 8 and 4 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.
 - Android: `scripts/build-android.sh x86_64-linux-android` for the emulator, no argument for phones.
 
+- Google Play: `docs/play-store.md` has every answer for Play Console, and the signing trap.
+- A reported share: `scripts/block-link.sh '<link>'` switches its short link off for good.
 - Desktop: `scripts/build-desktop.sh`, on Ubuntu 22.04 or a container of it. Try the packages on a clean
   Ubuntu, Fedora and Arch: each has failed there once while working on the build machine.
 
@@ -28,6 +30,8 @@ design, `docs/adr/` the decisions.
   keeps greeting visitors that left. `worker/friends.rs` and `native/road.rs` work around both.
 - What a friend may see before accepting is ADR 0006. Keep names, photos, covers and links out of it.
 
+- `crates/app/public/privacy.html` states what is stored and sent. A change to storage, permissions, relays or
+  the Worker has to change it too.
 - The page's security policy forbids `eval`. `document::eval`, `document::Title` and similar Dioxus
   helpers use it on the web and stop the whole interface. The end-to-end test catches this.
 - `dx`, the `dioxus` crate and `wasm-bindgen` need matching versions: 0.7.10, 0.7.10, `Cargo.lock`.

@@ -89,6 +89,7 @@ pub fn Landing() -> Element {
                 "On an iPhone or iPad open this page in Safari, tap Share, then Add to Home Screen."
             }
         }
+        Footer {}
     }
 }
 
@@ -121,6 +122,23 @@ pub fn OpenInApp(link: Link) -> Element {
                     });
                 },
                 if asked() { "Try again" } else { "Open in the app" }
+            }
+        }
+    }
+}
+
+/// Says what the site keeps. It sets no cookies, so there is nothing to ask consent for.
+#[component]
+pub fn Footer() -> Element {
+    rsx! {
+        footer { class: "legal",
+            p {
+                "No cookies and no tracking. TailSend keeps your name, your friends and unfinished downloads on this device only, because it cannot work without them."
+            }
+            nav { "aria-label": "Legal",
+                for (name , page) in [("Privacy", "/privacy"), ("Terms", "/terms"), ("Report", "/report")] {
+                    a { key: "{name}", href: page, target: "_blank", "{name}" }
+                }
             }
         }
     }

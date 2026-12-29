@@ -151,6 +151,7 @@ fn Screen() -> Element {
             main {
                 landing::OpenInApp { link: link.clone() }
                 receive::Receive { link: link.url() }
+                landing::Footer {}
             }
         };
     }
@@ -224,7 +225,11 @@ fn Tabs(page: Page) -> Element {
     ];
     rsx! {
         nav { class: "tabs", "aria-label": "Pages",
-            for (tab , symbol , name) in tabs {
+            // Google Play has its own rules for payments, so the Android app does not ask for support.
+            for (tab , symbol , name) in tabs
+                .into_iter()
+                .filter(|(tab, ..)| !(cfg!(target_os = "android") && *tab == Page::Support))
+            {
                 button {
                     key: "{name}",
                     "aria-current": if tab == page { "page" },

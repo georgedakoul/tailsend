@@ -34,6 +34,16 @@ test("a record is stored, read, renewed and deleted by its owner", async () => {
   assert.equal((await call("GET")).status, 404);
 });
 
+test("a link that was switched off stays off", async () => {
+  const { records, call } = setup();
+  await call("PUT", { body: "one" });
+  // What scripts/block-link.sh writes.
+  records.set(id, { value: "blocked", metadata: { owner: "blocked" } });
+  assert.equal((await call("PUT", { body: "again" })).status, 403);
+  assert.equal((await call("DELETE")).status, 403);
+  assert.equal(await (await call("GET")).text(), "blocked");
+});
+
 test("nobody else can change or delete it", async () => {
   const { call } = setup();
   await call("PUT", { body: "one" });

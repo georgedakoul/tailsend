@@ -88,6 +88,13 @@ await host.getByLabel("Your name").fill("Μαρία");
 await shot(host, "intro-name");
 await host.getByRole("button", { name: "Get started" }).click();
 await shot(host, "home-empty");
+await host.getByText("No cookies and no tracking.").waitFor();
+for (const page of ["privacy", "terms", "report"]) {
+  const legal = await open(`${origin}/${page}.html`, phone);
+  await legal.getByRole("heading", { level: 1 }).waitFor();
+  await shot(legal, page);
+  await legal.close();
+}
 await host.getByRole("button", { name: "Support", exact: true }).click();
 await host.getByRole("button", { name: "Support me on GitHub" }).waitFor();
 await shot(host, "support");
@@ -142,6 +149,7 @@ const guest = await open(origin + "/" + new URL(link).hash, phone);
 await guest.getByRole("heading", { name: "5 files" }).waitFor({ timeout: 40_000 });
 await guest.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 30_000 });
 await guest.getByRole("button", { name: "Open in the app" }).waitFor();
+assert.deepEqual(await guest.context().cookies(), [], "the privacy policy says that there are no cookies");
 await shot(guest, "received");
 assert.equal(await guest.getByText("Choose anything").count(), 0, "a recipient sees no tour");
 await guest.getByRole("heading", { name: "Νάξος 2026" }).waitFor();

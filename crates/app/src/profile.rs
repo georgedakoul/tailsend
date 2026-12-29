@@ -29,8 +29,15 @@ pub fn ProfilePage() -> Element {
                     "How it works"
                 }
             }
-            li {
-                button { class: "link-row", onclick: move |_| platform::open_page(support::SOURCE), "Source code and privacy" }
+            for (name , url) in [
+                ("Privacy policy", support::PRIVACY),
+                ("Terms of use", support::TERMS),
+                ("Report a problem or a person", support::REPORT),
+                ("Source code", support::SOURCE),
+            ] {
+                li { key: "{name}",
+                    button { class: "link-row", onclick: move |_| platform::open_page(url), "{name}" }
+                }
             }
         }
         p { class: "muted centered", "TailSend {env!(\"CARGO_PKG_VERSION\")}" }

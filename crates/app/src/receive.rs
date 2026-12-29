@@ -95,6 +95,10 @@ pub fn Receive(link: String) -> Element {
                             Tile { key: "{id}", visit, id, entry: entry.clone() }
                         }
                     }
+                    // The website has this at the bottom of the page.
+                    if !cfg!(target_arch = "wasm32") {
+                        button { class: "quiet small report", onclick: move |_| platform::open_page(crate::support::REPORT), "Report this folder" }
+                    }
                     Dock { visit }
                 },
         }

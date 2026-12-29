@@ -1,4 +1,5 @@
 use crate::profile::{NameField, PhotoButton};
+use crate::support::Agree;
 use crate::{Ui, platform};
 use dioxus::prelude::*;
 
@@ -63,6 +64,7 @@ pub fn Onboarding() -> Element {
                     onclick: move |_| if last { done() } else { step += 1 },
                     if last { "Get started" } else { "Next" }
                 }
+                Agree { action: "using TailSend" }
             }
         }
     }
