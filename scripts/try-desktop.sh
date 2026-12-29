@@ -107,7 +107,8 @@ sleep 5
 export TAILSEND_DATA=${TAILSEND_DATA/try-data/try-friend}
 if [[ $(uname -s) == Darwin ]]; then
   own=$HOME/Library/Application\ Support/tailsend
-  person() { open -n --stdout "$log" --stderr "$log" "$@" /Applications/TailSend.app; }
+  # `open` hands its own environment to the app.
+  person() { env -u TAILSEND_DATA open -n --stdout "$log" --stderr "$log" "$@" /Applications/TailSend.app; }
   leave() { osascript -e 'tell application "TailSend" to quit'; }
   processes() { ps -axo pid,rss,args | grep "[M]acOS/tailsend"; cat ~/Library/LaunchAgents/dev.koulouris.tailsend.plist; }
   sender() { person --env TAILSEND_DATA="$TAILSEND_DATA"; }
