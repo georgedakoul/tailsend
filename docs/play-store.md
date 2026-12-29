@@ -26,7 +26,7 @@ No accounts, no ads and no tracking. The code is open source.
 
 Good to know: your phone has to be on and online while others download. When two devices cannot reach each other directly, the encrypted data passes through shared relays that limit speed, so very large files take time.
 
-**Category:** Tools. **Contact:** tailsend@koulouris.dev. **Privacy policy:** https://tailsend.koulouris.dev/privacy
+**Category:** Tools. **Contact:** george_damian@koulouris.dev. **Privacy policy:** https://tailsend.koulouris.dev/privacy
 
 ## App content
 
