@@ -64,10 +64,16 @@ impl Ui {
     pub fn follow(self, link: &Link) {
         let mut shown = self.link;
         shown.set(link.url());
-        self.open(match link {
+        let page = match link {
             Link::Person(_) => Page::Person,
             _ => Page::Folder,
-        });
+        };
+        // Links open one after the other should not pile up behind the back button.
+        if matches!(self.page(), Page::Person | Page::Folder) {
+            self.replace(page);
+        } else {
+            self.open(page);
+        }
     }
 
     /// Puts a page in the place of this one, so that back skips it.
