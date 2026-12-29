@@ -173,6 +173,13 @@ done
 echo "== heard after: ${heard:-never}"
 sleep 2
 picture notification
+if [[ $(uname -s) != Darwin ]]; then
+  # The machines of GitHub do not disturb, so it is only in the list.
+  powershell -Command "Start-Process ms-actioncenter:"
+  sleep 5
+  picture notifications
+  powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys('{ESC}')"
+fi
 click
 sleep 20
 picture question

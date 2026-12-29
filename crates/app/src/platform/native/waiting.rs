@@ -137,8 +137,19 @@ fn start_with_computer(program: &std::path::Path) -> std::io::Result<()> {
     if std::fs::read_to_string(&entry).is_ok_and(|old| old == text) {
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    let first = !entry.exists();
     std::fs::create_dir_all(entry.parent().expect("it lies in a folder"))?;
-    std::fs::write(entry, text)
+    std::fs::write(entry, text)?;
+    // A Mac asks for permission at the first notification, which should not be one that matters.
+    #[cfg(target_os = "macos")]
+    if first {
+        let _ = show(
+            "TailSend tells you here",
+            "when a friend sends you something.",
+        );
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -215,13 +226,13 @@ const HINT: &str = "Open TailSend to accept or decline.";
 
 /// Shows a notification that opens the window when it is clicked.
 pub fn notify(text: &str) {
-    if let Err(error) = show(text) {
+    if let Err(error) = show(text, HINT) {
         eprintln!("showing a notification: {error}");
     }
 }
 
 #[cfg(target_os = "linux")]
-fn show(text: &str) -> Result<(), dbus::Error> {
+fn show(text: &str, hint: &str) -> Result<(), dbus::Error> {
     use dbus::arg::{PropMap, Variant};
     use dbus::blocking::Connection;
     use dbus::message::MatchRule;
@@ -268,7 +279,7 @@ fn show(text: &str) -> Result<(), dbus::Error> {
         Duration::from_secs(5),
     );
     let actions = vec!["default", "Open"];
-    let content = ("TailSend", 0u32, "", text, HINT, actions, hints, -1i32);
+    let content = ("TailSend", 0u32, "", text, hint, actions, hints, -1i32);
     let (id,): (u32,) = desktop.method_call(NAME, "Notify", content)?;
     let _ = shown.set(id);
     std::thread::spawn(move || {
@@ -286,7 +297,7 @@ fn show(text: &str) -> Result<(), dbus::Error> {
 }
 
 #[cfg(windows)]
-fn show(text: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn show(text: &str, hint: &str) -> Result<(), Box<dyn std::error::Error>> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
     use windows::core::HSTRING;
@@ -301,7 +312,7 @@ fn show(text: &str) -> Result<(), Box<dyn std::error::Error>> {
     }
     // A click opens the same address as a link on the website does.
     let content = format!(
-        r#"<toast activationType="protocol" launch="{}://open/"><visual><binding template="ToastGeneric"><text>{}</text><text>{HINT}</text></binding></visual></toast>"#,
+        r#"<toast activationType="protocol" launch="{}://open/"><visual><binding template="ToastGeneric"><text>{}</text><text>{hint}</text></binding></visual></toast>"#,
         super::APP_SCHEME,
         plain(text),
     );
@@ -315,11 +326,14 @@ fn show(text: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// A click opens the app, as on its icon.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)] // The newer way refuses apps without a paid certificate.
-fn show(text: &str) -> Result<(), std::convert::Infallible> {
+fn show(text: &str, hint: &str) -> Result<(), std::convert::Infallible> {
     use objc2_foundation::{NSString, NSUserNotification, NSUserNotificationCenter};
     let notification = NSUserNotification::new();
+    // Without a name of its own it would take the place of the one before.
+    let name = super::super::now_ms().to_string();
+    notification.setIdentifier(Some(&NSString::from_str(&name)));
     notification.setTitle(Some(&NSString::from_str(text)));
-    notification.setInformativeText(Some(&NSString::from_str(HINT)));
+    notification.setInformativeText(Some(&NSString::from_str(hint)));
     NSUserNotificationCenter::defaultUserNotificationCenter().deliverNotification(&notification);
     Ok(())
 }
