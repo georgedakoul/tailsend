@@ -14,6 +14,10 @@ design, `docs/adr/` the decisions.
 - Desktop: `scripts/build-desktop.sh`, on Ubuntu 22.04 or a container of it. Try the packages on a clean
   Ubuntu, Fedora and Arch: each has failed there once while working on the build machine.
 
+- Windows and Mac: `gh workflow run desktop.yml -f codes="<three new ten-character codes>"`, then download
+  from `https://tailsend.koulouris.dev/#<code>` while the step "Install and try" runs. A code used before
+  belongs to its first sender, so the site refuses it and the test looks broken.
+
 ## Traps
 
 - The page's security policy forbids `eval`. `document::eval`, `document::Title` and similar Dioxus

@@ -6,12 +6,30 @@ use dioxus::prelude::*;
 
 static SHOWCASE: Asset = asset!("/assets/showcase.jpg");
 
-const APPS: [(Symbol, &str, &str, &str); 3] = [
+const APPS: [(Symbol, &str, &str, &str); 6] = [
     (
         Symbol::Phone,
         "Android",
-        "APK, Android 10 or newer",
+        "Android 10 or newer",
         "tailsend.apk",
+    ),
+    (
+        Symbol::Laptop,
+        "Windows",
+        "Windows 10 or 11",
+        "tailsend-windows.exe",
+    ),
+    (
+        Symbol::Laptop,
+        "Mac, Apple chip",
+        "M1 or newer",
+        "tailsend-macos-apple.dmg",
+    ),
+    (
+        Symbol::Laptop,
+        "Mac, Intel chip",
+        "macOS 11 or newer",
+        "tailsend-macos-intel.dmg",
     ),
     (
         Symbol::Laptop,
@@ -62,6 +80,9 @@ pub fn Landing() -> Element {
                         }
                     }
                 }
+            }
+            p { class: "muted",
+                "Windows and macOS warn about apps from outside their stores. On Windows choose More info, then Run anyway. On a Mac open System Settings, Privacy & Security, then Open Anyway."
             }
             p { class: "muted",
                 "On an iPhone or iPad open this page in Safari, tap Share, then Add to Home Screen."

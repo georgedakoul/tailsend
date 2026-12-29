@@ -238,6 +238,8 @@ progress::-moz-progress-bar { background: var(--live); }
 .apps h2 { font-size: 1.5rem; letter-spacing: -0.02em; margin-bottom: 8px; }
 .apps .lead { max-width: 60ch; }
 .apps ul { list-style: none; margin: 24px 0 16px; padding: 0; display: grid; gap: 12px; }
+.apps .muted { max-width: 72ch; }
+.apps p.muted + p.muted { margin-top: 8px; }
 .apps .link-row { justify-content: flex-start; min-height: 72px; }
 .apps .link-row > span:first-of-type { display: grid; flex: 1; }
 .apps .icon { width: 26px; height: 26px; }

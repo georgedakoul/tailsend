@@ -18,7 +18,7 @@ to a server: they travel end-to-end encrypted from your device to theirs, over
 | Device | How to get it | What you can do |
 | --- | --- | --- |
 | Android 10 or newer | The APK from [Releases](https://github.com/georgedakoul/tailsend/releases) | Send. Shares stay open while the phone is locked, after TailSend is closed, and after a restart. |
-| Linux | [AppImage or .deb](https://github.com/georgedakoul/tailsend/releases) | Send while the app is open. Shares return with the same link at the next start. |
+| Windows, macOS, Linux | [Installer for your system](https://github.com/georgedakoul/tailsend/releases) | Send while the app is open. Shares return with the same link at the next start. |
 | iPhone and iPad | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) in Safari, then Share, then Add to Home Screen | Send while the screen is on. Receive. |
 | Any computer | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) | Send while the tab is open. Receive. |
 
@@ -37,6 +37,16 @@ Where saved files go depends on what the browser allows:
 - Chrome and Edge on a computer let you choose a folder, or use Downloads.
 - An iPhone opens the share sheet, where you choose Photos or Files.
 - Other browsers save to Downloads.
+
+### Installing on Windows and macOS
+
+Neither app is signed with a paid certificate, so both systems warn you the first time.
+
+- **Windows 10 and 11:** open `tailsend-windows.exe`. If SmartScreen appears, choose More info, then Run
+  anyway. It installs for your user only and needs no administrator.
+- **Mac:** open the .dmg for your chip (`apple` for M1 and newer, `intel` for older Macs) and drag
+  TailSend to Applications. Open it once, then go to System Settings, Privacy & Security, and choose
+  Open Anyway.
 
 ### Installing on Linux
 
@@ -187,7 +197,8 @@ scripts/build-desktop.sh
 
 On Linux it needs the development packages of WebKitGTK 4.1, `libxdo`, `patchelf` and
 `squashfs-tools`. Build on Ubuntu 22.04, or a container of it, because the result only runs on systems
-at least as new as the one that built it.
+at least as new as the one that built it. The Windows and Mac apps come from the `desktop` workflow on
+GitHub, which also installs each one and opens a test share. Give it three new codes per run.
 
 For Android, set `KEYSTORE` and `KEYSTORE_PASSWORD` to sign with your own key. Without them the debug key is used.
 
