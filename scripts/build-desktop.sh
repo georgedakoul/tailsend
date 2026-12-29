@@ -70,8 +70,9 @@ complete_deb() {
   dpkg-deb --root-owner-group -Zxz -b "$work/root" "$package" >/dev/null
   rm -rf "$work"
 }
-# The bundler adds our Info.plist after signing, which breaks the signature. A Mac would call that
-# download damaged.
+# A Mac ends a program that uses Bluetooth without saying why. The bundler would take an Info.plist of
+# ours in place of its own instead of adding to it, so the reason goes in here, and then the app needs
+# a new signature: without a valid one the download counts as damaged.
 complete_dmg() {
   local image=$1 work
   work=$(mktemp -d)
@@ -79,7 +80,10 @@ complete_dmg() {
   mkdir "$work/new"
   cp -R "$work"/old/*.app "$work/new/"
   hdiutil detach -quiet "$work/old"
-  /usr/libexec/PlistBuddy -c "Print :NSBluetoothAlwaysUsageDescription" "$work"/new/*.app/Contents/Info.plist
+  local plist
+  plist=$(ls "$work"/new/*.app/Contents/Info.plist)
+  /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string TailSend uses Bluetooth to find people nearby, only while you are visible to them." "$plist"
+  /usr/libexec/PlistBuddy -c "Print" "$plist"
   codesign --force --deep --sign - "$work"/new/*.app
   codesign --verify --deep --strict "$work"/new/*.app
   ln -s /Applications "$work/new/Applications"

@@ -24,7 +24,6 @@ minimum_system_version = "11.0"
 # Signed without an Apple account. Unsigned, a Mac calls the download damaged and offers no way in.
 signing_identity = "-"
 hardened_runtime = false
-info_plist_path = "icons/Info.plist"
 
 [bundle.windows]
 icon_path = "icons/icon.ico"
