@@ -26,15 +26,21 @@ to a server: they travel end-to-end encrypted from your device to theirs, over
 choose how long it stays open: 1, 3, 7 or 30 days, or until you stop it. Press Create link, then send
 the link or show the QR code. You can have several shares open at once and stop each one at any time.
 
+**Friends** get folders without a link. Add someone by letting them scan the QR code on your Friends
+page, by opening their link, or with **Visible nearby**, which finds people around you over Bluetooth
+in the Android and desktop apps. They have to accept first. Then choose them when you make a share,
+and they are asked again: they see who offers how many files, and nothing else until they accept. You
+see their answer on the share. Accepted folders appear under Shared with you.
+
 **Your profile** is a name and a photo that people see on your shares. It starts with an invented name
 and is kept only on your device.
 
-**To receive:** open the link. Tap a photo to see it in full, tick the files you want, or save
+**To receive:** open the link. With the Android app installed it opens there. Tap a photo to see it in full, tick the files you want, or save
 everything.
 
 Where saved files go depends on what the browser allows:
 
-- Chrome and Edge on a computer let you choose a folder, or use Downloads.
+- The apps, and Chrome and Edge on a computer, let you choose a folder, or use Downloads.
 - An iPhone opens the share sheet, where you choose Photos or Files.
 - Other browsers save to Downloads.
 
@@ -104,7 +110,25 @@ sequenceDiagram
    private storage, so after a restart each share returns with the same link. Files that were
    deleted or edited meanwhile are left out.
 
+8. **Friends' devices visit each other.** Each person has a permanent code, stored like a share's, and
+   friends hold a secret between them that proves who is visiting. No server knows who is friends with
+   whom. While both apps are open, news travels at once, otherwise when the other one opens.
+9. **Nothing arrives before it is accepted.** Until then the sender's device does not send the folder's
+   name, its picture or its link, and the receiving one drops them if it does. Photos of people travel
+   between friends only.
+
+| People nearby | An offered folder |
+| :---: | :---: |
+| ![People nearby on the Friends page](docs/images/nearby.webp) | ![The question before a folder opens](docs/images/question.webp) |
+
 ## Limits worth knowing
+
+- **A friend with TailSend closed is asked later,** when they open it. There are no push notifications,
+  because those need a server that knows both of you.
+- **Friends of a browser live in that browser.** Clearing its data clears them, and one tab at a time
+  can use them.
+- **Visible nearby needs Bluetooth on both sides,** and no browser has it, so an iPhone uses the QR code
+  or a link.
 
 - **There is no cap on size, but there is one on speed.** A browser cannot make a direct Tailcat
   connection, so transfers pass through the free relays that Tailscale runs, which limit their rate
@@ -140,7 +164,7 @@ Please report a vulnerability through
 
 | Path | What it holds |
 | --- | --- |
-| `crates/core` | The wire protocol, file name safety and links. No platform code. |
+| `crates/core` | The wire protocol, resuming downloads, friends, file name safety and links. No platform code. |
 | `crates/app` | The interface, in [Dioxus](https://dioxuslabs.com). `src/platform/native` hosts shares on phones and computers, `src/platform/web.rs` in a browser. `android` holds the Kotlin that Rust cannot replace: file picker, notification, service. |
 | `crates/worker` | Networking for the web, in a Web Worker so that a hidden tab keeps its speed. |
 | `site` | The Cloudflare Worker that keeps the encrypted records behind short links. |
@@ -195,7 +219,7 @@ scripts/build-android.sh
 scripts/build-desktop.sh
 ```
 
-On Linux it needs the development packages of WebKitGTK 4.1, `libxdo`, `patchelf` and
+On Linux it needs the development packages of WebKitGTK 4.1, D-Bus and `libxdo`, `patchelf` and
 `squashfs-tools`. Build on Ubuntu 22.04, or a container of it, because the result only runs on systems
 at least as new as the one that built it. The Windows and Mac apps come from the `desktop` workflow on
 GitHub, which also installs each one and opens a test share. Give it three new codes per run.
@@ -216,7 +240,8 @@ relays, cuts the connection, and compares SHA-256 hashes:
 PLAYWRIGHT=/path/to/node_modules/playwright-core CHROME=/usr/bin/chromium node scripts/e2e.mjs
 ```
 
-Add `WEBKIT=1` to play an iPhone too, as recipient and as sender.
+Add `WEBKIT=1` to play an iPhone too, as recipient and as sender. `FRIENDS=1` runs only the part about
+friends.
 
 ## Host your own
 

@@ -103,7 +103,10 @@ pub(super) fn notify(_: &str) {}
 pub(super) fn create(folder: Option<&str>, name: &str, _: &str) -> std::io::Result<(File, String)> {
     let folder = match folder {
         Some(folder) => PathBuf::from(folder),
-        None => dirs::download_dir().ok_or(std::io::ErrorKind::NotFound)?,
+        // A bare Linux names no such folder, but everyone looks for it here.
+        None => dirs::download_dir()
+            .or_else(|| Some(dirs::home_dir()?.join("Downloads")))
+            .ok_or(std::io::ErrorKind::NotFound)?,
     };
     std::fs::create_dir_all(&folder)?;
     let mut n = 1;

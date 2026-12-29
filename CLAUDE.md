@@ -5,7 +5,7 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 10, 6 and 3 passed.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 19, 7 and 3 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.
@@ -18,7 +18,15 @@ design, `docs/adr/` the decisions.
   from `https://tailsend.koulouris.dev/#<code>` while the step "Install and try" runs. A code used before
   belongs to its first sender, so the site refuses it and the test looks broken.
 
+- Bluetooth: two emulators started with `-read-only -port 5554` and `-port 5556` hear each other. Disable
+  `com.android.vending` in them first, or its update of WebView closes the app in the middle of a test.
+
 ## Traps
+
+- Messages between friends are internally tagged enums. Maps with number keys do not survive that JSON.
+- The browser half of tailcat-rs keeps a place for every visitor forever and has 1024, and the native half
+  keeps greeting visitors that left. `worker/friends.rs` and `native/road.rs` work around both.
+- What a friend may see before accepting is ADR 0006. Keep names, photos, covers and links out of it.
 
 - The page's security policy forbids `eval`. `document::eval`, `document::Title` and similar Dioxus
   helpers use it on the web and stop the whole interface. The end-to-end test catches this.
