@@ -204,6 +204,13 @@ impl Book {
         }
     }
 
+    /// My card for someone. A photo is for friends only.
+    fn card_for(&self, friend: bool) -> Card {
+        let mut card = self.card();
+        card.person.photo = card.person.photo.filter(|_| friend);
+        card
+    }
+
     pub fn friend(&self, code: &str) -> Option<&Friend> {
         self.friends.iter().find(|friend| friend.code == code)
     }
@@ -319,7 +326,7 @@ impl Book {
     /// Answers a visitor. Also returns the friend to visit in turn, if they have news.
     pub fn greeted(&mut self, greeting: Greeting) -> (Welcome, Option<String>) {
         match greeting {
-            Greeting::Card => (Welcome::Card(self.card()), None),
+            Greeting::Card => (Welcome::Card(self.card_for(false)), None),
             Greeting::Befriend { token, card } => {
                 self.asked_by(token, card.checked());
                 // The same answer whatever I think of them, now or later.
@@ -332,7 +339,7 @@ impl Book {
                 answers,
                 news,
             } => {
-                let mine = self.card();
+                let (stranger, mine) = (self.card_for(false), self.card());
                 let friend = self.friends.iter_mut().find(|f| f.known.contains(&token));
                 let Some(friend) = friend else {
                     return (Welcome::Stranger, None);
@@ -355,7 +362,7 @@ impl Book {
                     }
                 }
                 let welcome = Welcome::Synced {
-                    card: mine,
+                    card: if is_friend { mine } else { stranger },
                     friends: is_friend,
                     offers,
                 };
@@ -403,7 +410,8 @@ impl Book {
     /// What to say on a visit to a friend.
     fn greeting(&self, code: &str, news: bool) -> Option<Greeting> {
         let friend = self.friend(code)?;
-        let (token, card) = (friend.token.clone(), self.card());
+        let token = friend.token.clone();
+        let card = self.card_for(friend.bond == Bond::Friends);
         Some(match friend.bond {
             Bond::Asking => return None,
             Bond::Asked if !friend.delivered => Greeting::Befriend { token, card },
@@ -528,7 +536,7 @@ mod tests {
         let mut book = Book {
             me: Person {
                 name: name.into(),
-                photo: None,
+                photo: Some("AAAA".into()),
             },
             ..Default::default()
         };
@@ -585,6 +593,7 @@ mod tests {
         visit(&mut bob, &mut ann, true);
         assert_eq!(ann.friends[0].bond, Bond::Asking);
         assert_eq!(ann.friends[0].person.name, "Bob");
+        assert_eq!(ann.friends[0].person.photo, None, "photos are for friends");
         // Ann cannot invite someone she has not accepted, and Bob still waits.
         let invite = Change::Invite {
             id: 1,
@@ -601,6 +610,8 @@ mod tests {
         // Bob hears of it on his own next visit, even if Ann's never arrived.
         visit(&mut bob, &mut ann, false);
         assert_eq!(bob.friends[0].bond, Bond::Friends);
+        visit(&mut bob, &mut ann, false);
+        assert!(ann.friends[0].person.photo.is_some());
     }
 
     #[test]

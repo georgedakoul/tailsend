@@ -64,7 +64,7 @@ pub fn Friends() -> Element {
                 }
             }
             p { class: "notice",
-                "Someone with your code can only ask. They see your name and photo, and nothing else until you accept."
+                "Someone with your code can only ask. They see your name, and nothing else until you accept."
             }
         }
     }
