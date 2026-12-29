@@ -97,9 +97,15 @@ pub enum Heard {
     /// A preview, as an address the page can show.
     Thumb(usize, String),
     Picture(usize, String),
-    Progress { id: usize, bytes: u64 },
+    Progress {
+        id: usize,
+        bytes: u64,
+    },
     Saved(usize),
-    SaveFailed { id: usize, reason: String },
+    SaveFailed {
+        id: usize,
+        reason: String,
+    },
     SaveEnded,
 }
 

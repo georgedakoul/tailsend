@@ -8,9 +8,7 @@ use std::io::{Error, ErrorKind, Result, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tailsend_core::{
-    Client, Entry, Folder, Link, PORT, Road, Sink, Unfinished, fetch, safe_name,
-};
+use tailsend_core::{Client, Entry, Folder, Link, PORT, Road, Sink, Unfinished, fetch, safe_name};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::super::Heard;
@@ -103,6 +101,10 @@ pub fn files_waiting() -> usize {
 
 pub fn hand_over_files() {}
 
+pub fn can_pick_folder() -> bool {
+    true
+}
+
 impl Visit {
     /// Says something to the page, unless it has moved on to another folder.
     fn tell(&self, heard: Heard) {
@@ -171,7 +173,13 @@ async fn browse(
         Want::Picture(id) => {
             let mime = lock(&visit.folder).files.get(id).map(|f| f.mime.clone());
             // The type becomes part of an address in the page, so only known ones may.
-            let known = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"];
+            let known = [
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "image/gif",
+                "image/avif",
+            ];
             let Some(mime) = known.iter().find(|known| mime.as_deref() == Some(known)) else {
                 return Ok(None);
             };

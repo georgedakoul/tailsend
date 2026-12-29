@@ -141,7 +141,8 @@ pub enum Greeting {
         token: String,
         card: Card,
         friends: bool,
-        answers: BTreeMap<u64, bool>,
+        /// By the id of the share. Not a map, whose number keys would not survive this enum's JSON.
+        answers: Vec<(u64, bool)>,
         /// There is something new here, so please visit me too.
         news: bool,
     },
@@ -344,7 +345,7 @@ impl Book {
                 let mut offers = Vec::new();
                 for (id, share) in &mut self.mine {
                     if let (true, Some(answer)) = (is_friend, share.answers.get_mut(&code)) {
-                        if let Some(accept) = answers.get(id) {
+                        if let Some((_, accept)) = answers.iter().find(|(share, _)| share == id) {
                             *answer = Some(*accept);
                         }
                         offers.extend(share.offer.as_ref().map(|offer| match answer {
@@ -535,15 +536,20 @@ mod tests {
         book
     }
 
+    /// What arrives of a message on the other side.
+    fn sent<T: Serialize + serde::de::DeserializeOwned>(message: &T) -> T {
+        serde_json::from_slice(&serde_json::to_vec(message).unwrap()).unwrap()
+    }
+
     /// One visit from `from` to `to`, as [`sync`] and [`welcome`] do it.
     fn visit(from: &mut Book, to: &mut Book, news: bool) -> Option<String> {
         let code = to.code.clone();
         let mut back = None;
         while let Some(greeting) = from.greeting(&code, news) {
             let first = matches!(greeting, Greeting::Befriend { .. });
-            let (welcome, friend) = to.greeted(greeting);
+            let (welcome, friend) = to.greeted(sent(&greeting));
             back = friend;
-            from.welcomed(&code, welcome);
+            from.welcomed(&code, sent(&welcome));
             if !first {
                 break;
             }

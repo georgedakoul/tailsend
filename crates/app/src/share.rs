@@ -1,3 +1,4 @@
+use crate::friends::Answers;
 use crate::platform::{self, Hosting};
 use crate::widgets::{Files, FolderPicture};
 use crate::{Ui, format};
@@ -49,7 +50,7 @@ pub fn SharePage(id: u64) -> Element {
                     button { class: "primary", onclick: move |_| platform::retry(id), "Try again" }
                 },
                 Hosting::Open(link) => rsx! {
-                    LinkCard { link }
+                    LinkCard { link, status: "Your share is open" }
                     dl { class: "facts",
                         div {
                             dt { "Here now" }
@@ -83,12 +84,14 @@ pub fn SharePage(id: u64) -> Element {
                 button { class: "quiet bad", onclick: move |_| stopping.set(true), "Stop sharing" }
             }
         }
+        Answers { id }
         Files { files: share.files.clone() }
     }
 }
 
+/// A link as a QR code and as text, with ways to pass it on.
 #[component]
-fn LinkCard(link: String) -> Element {
+pub fn LinkCard(link: String, status: Option<String>) -> Element {
     let mut copied = use_signal(|| false);
     let qr = use_memo(use_reactive!(|link| {
         QrCode::new(link).map(|code| {
@@ -102,9 +105,11 @@ fn LinkCard(link: String) -> Element {
     let shown = link.trim_start_matches("https://").to_owned();
     let to_copy = link.clone();
     rsx! {
-        p { class: "status",
-            i { class: "pulse" }
-            "Your share is open"
+        if let Some(status) = status {
+            p { class: "status",
+                i { class: "pulse" }
+                "{status}"
+            }
         }
         if let Ok(svg) = &*qr.read() {
             div { class: "qr", role: "img", "aria-label": "QR code of the link", dangerous_inner_html: "{svg}" }

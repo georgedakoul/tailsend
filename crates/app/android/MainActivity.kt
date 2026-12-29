@@ -1,14 +1,25 @@
 package dev.dioxus.main
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,7 +30,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.ParcelUuid
 import android.os.PowerManager
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
@@ -33,6 +47,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.util.UUID
 import java.util.concurrent.Executors
 import dev.koulouris.tailsend.R
 
@@ -48,6 +64,14 @@ class MainActivity : WryActivity() {
     private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) {
         Bridge.openPicture(applicationContext, it, true)
     }
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        Bridge.folderPicked(it?.toString() ?: "")
+    }
+    private val askForBluetooth =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+            if (answers.values.all { it }) Nearby.start(this)
+            else Bridge.signalTrouble("TailSend may not use Bluetooth. You can allow it in the phone's settings.")
+        }
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,12 +90,29 @@ class MainActivity : WryActivity() {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
+        // A window that is only rebuilt was given its link before.
+        if (savedInstanceState == null) intent.dataString?.let(Bridge::opened)
         // On the first page back leaves the app the way Home does, which keeps the window.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (!Bridge.back()) moveTaskToBack(true)
             }
         })
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Bridge.visible(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Bridge.visible(false)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.dataString?.let(Bridge::opened)
     }
 
     override fun onDestroy() {
@@ -84,6 +125,18 @@ class MainActivity : WryActivity() {
     fun pick() = picker.launch(arrayOf("*/*"))
     fun pickCover() = coverPicker.launch("image/*")
     fun pickPhoto() = photoPicker.launch("image/*")
+
+    fun pickFolder() = folderPicker.launch(null)
+
+    fun startNearby() {
+        val needed = if (Build.VERSION.SDK_INT >= 31) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (needed.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) Nearby.start(this)
+        else askForBluetooth.launch(needed)
+    }
 
     fun askToNotify() {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -120,6 +173,11 @@ object Bridge {
     external fun count(): Int
     external fun stopAll()
     external fun back(): Boolean
+    external fun visible(visible: Boolean)
+    external fun opened(url: String)
+    external fun folderPicked(folder: String)
+    external fun noticed(number: ByteArray)
+    external fun signalTrouble(reason: String)
 
     private fun onScreen(action: MainActivity.() -> Unit) {
         activity?.let { it.runOnUiThread { it.action() } }
@@ -138,6 +196,81 @@ object Bridge {
 
     @JvmStatic fun refresh() {
         ShareService.running?.let { service -> service.mainExecutor.execute { service.refresh() } }
+    }
+
+    @JvmStatic fun pickFolder() = onScreen { pickFolder() }
+
+    @JvmStatic fun startSignal(number: String) = onScreen {
+        Nearby.number = number
+        startNearby()
+    }
+
+    @JvmStatic fun stopSignal() = onScreen { Nearby.stop() }
+
+    @JvmStatic fun notify(text: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel("friends", "Friends", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val open = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val message = Notification.Builder(context, "friends")
+            .setSmallIcon(Icon.createWithResource(context, R.drawable.ic_share))
+            .setContentTitle(text)
+            .setContentText("Open TailSend to answer.")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(text.hashCode(), message)
+    }
+
+    /**
+     * Creates a file in Downloads, or in a folder the person picked. Returns "descriptor place", or
+     * "- reason".
+     */
+    @JvmStatic fun create(folder: String, name: String, mime: String): String {
+        val resolver = context.contentResolver
+        val type = mime.ifEmpty { "application/octet-stream" }
+        return try {
+            val place = if (folder.isEmpty()) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, type)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/TailSend")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            } else {
+                val tree = Uri.parse(folder)
+                val parent = DocumentsContract.buildDocumentUriUsingTree(
+                    tree, DocumentsContract.getTreeDocumentId(tree)
+                )
+                DocumentsContract.createDocument(resolver, parent, type, name)
+            } ?: return "- the file could not be created"
+            val file = resolver.openFileDescriptor(place, "w") ?: return "- the file could not be opened"
+            "${file.detachFd()} $place"
+        } catch (error: Exception) {
+            "- ${error.message ?: "the file could not be created"}"
+        }
+    }
+
+    /** Shows a finished file to other apps. */
+    @JvmStatic fun keep(place: String) {
+        val uri = Uri.parse(place)
+        if (uri.authority != MediaStore.AUTHORITY) return
+        val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+        context.contentResolver.update(uri, done, null, null)
+    }
+
+    @JvmStatic fun discard(place: String) {
+        val uri = Uri.parse(place)
+        try {
+            if (uri.authority == MediaStore.AUTHORITY) context.contentResolver.delete(uri, null, null)
+            else DocumentsContract.deleteDocument(context.contentResolver, uri)
+        } catch (_: Exception) {
+            // The folder may be gone by now, and the unfinished file with it.
+        }
     }
 
     @JvmStatic fun copy(text: String) = onScreen {
@@ -231,6 +364,75 @@ object Bridge {
             }
         }
     }
+}
+
+/** Sends a service number over Bluetooth and hears those of other people. */
+object Nearby {
+    /** 32 hex digits. The first twelve are the same for everyone who uses TailSend. */
+    var number = ""
+    private var bluetooth: BluetoothAdapter? = null
+
+    private val sending = object : AdvertiseCallback() {
+        // Some phones can hear but not send. They still find others.
+        override fun onStartFailure(errorCode: Int) {
+            android.util.Log.w("TailSend", "sending over Bluetooth failed with $errorCode")
+        }
+    }
+
+    private val hearing = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            result.scanRecord?.serviceUuids?.forEach {
+                val bytes = ByteBuffer.allocate(16)
+                bytes.putLong(it.uuid.mostSignificantBits).putLong(it.uuid.leastSignificantBits)
+                Bridge.noticed(bytes.array())
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            Bridge.signalTrouble("Bluetooth did not start ($errorCode). Turn it off and on, then try again.")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun start(context: Context) {
+        stop()
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            Bridge.signalTrouble("Bluetooth is off. Turn it on, then try again.")
+            return
+        }
+        bluetooth = adapter
+        val service = ParcelUuid(uuid(number))
+        val mask = ParcelUuid(uuid("f".repeat(12) + "0".repeat(20)))
+        adapter.bluetoothLeAdvertiser?.startAdvertising(
+            AdvertiseSettings.Builder()
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+                .setConnectable(false)
+                .build(),
+            AdvertiseData.Builder().addServiceUuid(service).build(),
+            sending
+        )
+        adapter.bluetoothLeScanner?.startScan(
+            listOf(ScanFilter.Builder().setServiceUuid(service, mask).build()),
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(),
+            hearing
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stop() {
+        val adapter = bluetooth ?: return
+        bluetooth = null
+        try {
+            adapter.bluetoothLeAdvertiser?.stopAdvertising(sending)
+            adapter.bluetoothLeScanner?.stopScan(hearing)
+        } catch (_: IllegalStateException) {
+            // Bluetooth was turned off meanwhile, which stopped both.
+        }
+    }
+
+    private fun uuid(digits: String) =
+        UUID(digits.take(16).toULong(16).toLong(), digits.drop(16).toULong(16).toLong())
 }
 
 /** Keeps the process and its network alive while something is shared. */

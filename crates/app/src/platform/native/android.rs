@@ -2,18 +2,18 @@
 
 use super::nearby::{noticed, signal_trouble};
 use super::{
-    DEPTH, Offered, Slot, add, data, friends, go_back, open_link, picture_of, restore,
-    set_picture, stop,
+    DEPTH, Offered, Slot, add, data, friends, go_back, open_link, picture_of, restore, set_picture,
+    stop,
 };
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use std::fs::File;
+use std::io::{Error, Result};
 use std::os::fd::FromRawFd;
 use std::path::PathBuf;
-use std::io::{Error, Result};
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, OnceLock};
 use tokio::sync::oneshot;
 
 pub const KEEP_OPEN: &str = "Links work until you stop them or their time is up. You can lock the phone, close TailSend, even restart.";
@@ -320,7 +320,11 @@ extern "system" fn Java_dev_dioxus_main_Bridge_folderPicked(
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_dioxus_main_Bridge_noticed(env: JNIEnv, _: JObject, number: JByteArray) {
+extern "system" fn Java_dev_dioxus_main_Bridge_noticed(
+    env: JNIEnv,
+    _: JObject,
+    number: JByteArray,
+) {
     if let Some(Ok(number)) = bytes(&env, &number).map(<[u8; 16]>::try_from) {
         noticed(number);
     }

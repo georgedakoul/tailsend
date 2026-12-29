@@ -2,7 +2,6 @@
 
 use super::nearby::noticed;
 use super::{Offered, RUNTIME, Slot, add, picture_of, restore, set_picture};
-use tailsend_core::numbered;
 use dioxus::prelude::spawn;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage};
@@ -11,6 +10,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
+use tailsend_core::numbered;
 
 pub const KEEP_OPEN: &str = "Links work while TailSend is open and this computer is awake. Close it and they pause, then return with the same link when you open it again.";
 const THUMB_SIDE: u32 = 480;
@@ -264,6 +264,13 @@ pub(super) async fn start_signal(service: [u8; 16]) -> Result<(), String> {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             let number = uuid::Uuid::from_bytes(service);
+            // Linux and Windows only announce services that exist, so this one is there and empty.
+            let empty = ble_peripheral_rust::gatt::service::Service {
+                uuid: number,
+                primary: true,
+                characteristics: Vec::new(),
+            };
+            let _ = sender.add_service(&empty).await;
             // Hearing others still works on a computer that cannot send.
             if let Err(error) = sender.start_advertising("", &[number]).await {
                 eprintln!("sending over Bluetooth: {error}");
@@ -274,7 +281,9 @@ pub(super) async fn start_signal(service: [u8; 16]) -> Result<(), String> {
         while let Some(event) = heard.next().await {
             use btleplug::api::CentralEvent::ServicesAdvertisement;
             if let ServicesAdvertisement { services, .. } = event {
-                services.iter().for_each(|number| noticed(*number.as_bytes()));
+                services
+                    .iter()
+                    .for_each(|number| noticed(*number.as_bytes()));
             }
         }
     });

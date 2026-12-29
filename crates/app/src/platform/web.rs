@@ -1,15 +1,16 @@
-use super::{Draft, Hosting, Picked, Picture, Profile, Share, Slot, State};
+use super::{Draft, Heard, Hosting, Picked, Picture, Profile, Share, Slot, State};
 use js_sys::{Array, Function, Promise, Reflect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::Duration;
 use tailsend_core::bridge::{FromWorker, ToWorker};
+use tailsend_core::friends::{Book, Change};
 use tailsend_core::{Entry, Link};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    CanvasRenderingContext2d, File, HtmlCanvasElement, HtmlInputElement, ImageBitmap, MessageEvent,
-    Worker, WorkerOptions, WorkerType,
+    Blob, CanvasRenderingContext2d, File, HtmlAnchorElement, HtmlCanvasElement, HtmlInputElement,
+    ImageBitmap, MessageEvent, Worker, WorkerOptions, WorkerType,
 };
 
 pub const KEEP_OPEN: &str =
@@ -17,9 +18,12 @@ pub const KEEP_OPEN: &str =
 const INTRODUCED: &str = "tailsend-introduced";
 const NAME: &str = "tailsend-name";
 const PHOTO: &str = "tailsend-photo";
+const FRIENDS: &str = "tailsend-friends";
+/// Opening a larger picture would cost more waiting than looking at it is worth.
+pub const VIEW_LIMIT: u64 = 60_000_000;
+/// Browsers may not send Bluetooth signals.
+pub const CAN_FIND_NEARBY: bool = false;
 const PICTURE_SIDE: f64 = 360.0;
-
-type Listener = Box<dyn Fn(FromWorker, Option<JsValue>)>;
 
 #[derive(Default)]
 struct Data {
@@ -34,7 +38,9 @@ struct Data {
 thread_local! {
     static DATA: RefCell<Data> = RefCell::new(remembered());
     static WORKER: Worker = start_worker();
-    static GUEST: RefCell<Option<Listener>> = const { RefCell::new(None) };
+    static HEARD: RefCell<Vec<Heard>> = const { RefCell::new(Vec::new()) };
+    /// Files waiting for the share sheet, which only a tap may open.
+    static WAITING: RefCell<Vec<File>> = const { RefCell::new(Vec::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
     static BACK: Cell<u32> = const { Cell::new(0) };
     static WAKE_LOCK: RefCell<Option<JsValue>> = const { RefCell::new(None) };
@@ -53,6 +59,12 @@ fn remembered() -> Data {
     }
     profile.photo = read(PHOTO).map(Into::into);
     let mut data = Data::default();
+    let book = read(FRIENDS).and_then(|json| serde_json::from_str(&json).ok());
+    let mut book: Book = book.unwrap_or_default();
+    book.me = profile.person();
+    // Shares end with their page, and so do the invitations to them.
+    book.mine.clear();
+    data.state.book = book;
     data.state.profile = profile;
     data
 }
@@ -211,7 +223,7 @@ fn start_worker() -> Worker {
     worker
 }
 
-pub fn tell(message: ToWorker, beside: impl IntoIterator<Item = JsValue>) {
+fn tell(message: ToWorker, beside: impl IntoIterator<Item = JsValue>) {
     let json = serde_json::to_string(&message).expect("bridge messages always serialize");
     let parts = Array::of1(&json.into());
     for value in beside {
@@ -224,31 +236,216 @@ pub fn tell(message: ToWorker, beside: impl IntoIterator<Item = JsValue>) {
     });
 }
 
-/// Hears everything the worker says about an opened share.
-pub fn listen_as_guest(listener: Listener) {
-    GUEST.set(Some(listener));
-}
-
 fn receive(message: FromWorker, beside: Option<JsValue>) {
     match message {
         FromWorker::Hosting { id, link } => {
             change_share(id, |share| share.hosting = Hosting::Open(link));
+            spawn_local(offer(id));
         }
         FromWorker::HostFailed { id, reason } => {
             change_share(id, |share| share.hosting = Hosting::Failed(reason));
         }
         FromWorker::Traffic { id, traffic } => change_share(id, |share| share.traffic = traffic),
         FromWorker::HostEnded(id) => stop(id),
-        other => GUEST.with_borrow(|guest| {
-            if let Some(guest) = guest {
-                guest(other, beside);
+        FromWorker::Book(book) => {
+            if let Ok(json) = serde_json::to_string(&book.for_storage()) {
+                remember(FRIENDS, &json);
             }
-        }),
+            change(|data| data.state.book = book);
+        }
+        FromWorker::BookBusy => change(|data| data.state.book_busy = true),
+        FromWorker::Looked { code, card } => change(|data| data.state.looked = Some((code, card))),
+        FromWorker::Files(folder) => tell_page(Heard::Folder(folder)),
+        FromWorker::Unreachable => tell_page(Heard::Unreachable),
+        FromWorker::Thumb(id) => {
+            if let Some(url) = address_of(beside) {
+                tell_page(Heard::Thumb(id, url));
+            }
+        }
+        FromWorker::View(id) => {
+            if let Some(url) = address_of(beside) {
+                tell_page(Heard::Picture(id, url));
+            }
+        }
+        FromWorker::Progress { id, bytes } => tell_page(Heard::Progress { id, bytes }),
+        FromWorker::Saved(id) => {
+            if let Some(file) = beside.and_then(|file| file.dyn_into::<File>().ok()) {
+                if is_apple_mobile() {
+                    WAITING.with_borrow_mut(|waiting| waiting.push(file));
+                } else {
+                    download(&file);
+                }
+            }
+            tell_page(Heard::Saved(id));
+        }
+        FromWorker::SaveFailed { id, reason } => tell_page(Heard::SaveFailed { id, reason }),
+        FromWorker::SaveEnded => {
+            set_busy(false);
+            tell_page(Heard::SaveEnded);
+        }
     }
 }
 
+fn tell_page(heard: Heard) {
+    HEARD.with_borrow_mut(|all| all.push(heard));
+}
+
+fn address_of(blob: Option<JsValue>) -> Option<String> {
+    let blob: Blob = blob?.dyn_into().ok()?;
+    web_sys::Url::create_object_url_with_blob(&blob).ok()
+}
+
+/// What happened in the opened folder since the last question.
+pub fn heard() -> Vec<Heard> {
+    HEARD.take()
+}
+
+pub fn open_folder(link: &Link) {
+    HEARD.take();
+    WAITING.take();
+    tell(ToWorker::Open(link.url()), []);
+}
+
+pub fn leave_folder() {
+    tell(ToWorker::Leave, []);
+    set_busy(false);
+}
+
+pub fn want_thumb(id: usize) {
+    tell(ToWorker::Thumb(id), []);
+}
+
+pub fn want_picture(id: usize) {
+    tell(ToWorker::View(id), []);
+}
+
+pub fn forget_picture(url: &str) {
+    let _ = web_sys::Url::revoke_object_url(url);
+}
+
+/// Where saved files go. `None` is Downloads, or the share sheet on an iPhone.
+pub type Destination = Option<JsValue>;
+
+pub fn save(ids: Vec<usize>, to: Destination) {
+    WAITING.take();
+    set_busy(true);
+    tell(ToWorker::Save(ids), to);
+}
+
+pub fn cancel_save() {
+    tell(ToWorker::CancelSave, []);
+}
+
+/// How many files wait for the person to say where they go.
+pub fn files_waiting() -> usize {
+    WAITING.with_borrow(Vec::len)
+}
+
+/// Opens the share sheet with the waiting files.
+pub fn hand_over_files() {
+    let files: Array = WAITING.with_borrow(|waiting| waiting.iter().collect());
+    let data = web_sys::ShareData::new();
+    data.set_files(&files);
+    let sharing = window().navigator().share_with_data(&data);
+    spawn_local(async move {
+        // Files stay ready when the sheet is dismissed, so that another try costs nothing.
+        if JsFuture::from(sharing).await.is_ok() {
+            WAITING.take();
+            change(|_| ());
+        }
+    });
+}
+
+fn download(file: &File) {
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(file) else {
+        return;
+    };
+    let document = window().document().expect("the page has a document");
+    let link: HtmlAnchorElement = document
+        .create_element("a")
+        .expect("a is an element")
+        .unchecked_into();
+    link.set_href(&url);
+    link.set_download(&file.name());
+    link.click();
+    // The browser copies the file after the click, and gives no sign when it is done.
+    spawn_local(async move {
+        sleep(Duration::from_secs(600)).await;
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+}
+
+pub fn can_pick_folder() -> bool {
+    Reflect::has(&window(), &"showDirectoryPicker".into()).unwrap_or(false)
+}
+
+/// Asks for a folder to save in. `None` when the person changed their mind.
+pub async fn pick_folder() -> Option<Destination> {
+    let folder = async {
+        let picker = Reflect::get(&window(), &"showDirectoryPicker".into())?;
+        let picker: Function = picker.dyn_into()?;
+        let options = js_sys::Object::new();
+        Reflect::set(&options, &"mode".into(), &"readwrite".into())?;
+        let promise: Promise = picker.call1(&window(), &options)?.dyn_into()?;
+        JsFuture::from(promise).await
+    };
+    Some(Some(folder.await.ok()?))
+}
+
+/// Starts talking with friends, and gives the person a code the first time.
+pub fn meet() {
+    thread_local!(static STARTED: Cell<bool> = const { Cell::new(false) });
+    if !STARTED.replace(true) {
+        let State {
+            mut book,
+            profile,
+            shares,
+            ..
+        } = state();
+        book.me = profile.person();
+        tell(ToWorker::Meet(book), []);
+        // Friends may be invited to shares that were open before.
+        for share in shares {
+            spawn_local(offer(share.id));
+        }
+    }
+}
+
+/// Continues with the friends of an earlier visit.
+pub fn meet_again() {
+    if DATA.with_borrow(|data| !data.state.book.code.is_empty()) {
+        meet();
+    }
+}
+
+pub fn change_book(change: Change) {
+    // The other tab has the book, and this one would only overwrite it.
+    if DATA.with_borrow(|data| data.state.book_busy) {
+        return;
+    }
+    tell(ToWorker::Change(change), []);
+}
+
+/// Asks who is behind a code. The answer appears in the state.
+pub fn look(code: String) {
+    meet();
+    change(|data| data.state.looked = None);
+    tell(ToWorker::Look(code), []);
+}
+
+pub fn set_nearby(_: bool) {}
+
+/// A friend's link opened with the page, once. Links to shares have a page of their own.
+pub fn take_opened() -> Option<Link> {
+    let link = opened_link().filter(|link| matches!(link, Link::Person(_)))?;
+    if let Ok(history) = window().history() {
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some("/"));
+    }
+    Some(link)
+}
+
 /// Marks a transfer that closing the page would lose, and keeps the screen on for it.
-pub fn set_busy(busy: bool) {
+fn set_busy(busy: bool) {
     BUSY.set(busy);
     change(|_| ());
 }
@@ -311,6 +508,9 @@ fn set_picture(slot: Slot, picture: Option<Picture>) {
         }
     }
     change(|data| data.state.set_picture(slot, picture));
+    if slot == Slot::Photo {
+        profile_changed();
+    }
 }
 
 async fn shrink(file: &File) -> Result<Picture, JsValue> {
@@ -416,16 +616,56 @@ fn forget_preview(file: &Picked) {
 pub fn set_name(name: &str) {
     remember(NAME, name);
     change(|data| data.state.profile.name = name.to_owned());
+    profile_changed();
+}
+
+fn profile_changed() {
+    change_book(Change::Me(state().profile.person()));
+}
+
+/// Tells the invited friends about a share that now has a link.
+async fn offer(id: u64) {
+    let share = |data: &Data| {
+        data.state
+            .shares
+            .iter()
+            .find(|share| share.id == id)
+            .cloned()
+    };
+    let Some(share) = DATA.with_borrow(share) else {
+        return;
+    };
+    let Some(mut offer) = share.offer() else {
+        return;
+    };
+    if offer.cover.is_none() {
+        // The previews of a browser live in the page, so a friend needs one made for them.
+        let is_picture = |file: &&File| file.type_().starts_with("image/");
+        let first = |data: &Data| data.offered.get(&id)?.iter().find(is_picture).cloned();
+        if let Some(first) = DATA.with_borrow(first) {
+            offer.cover = super::base64(&shrink(&first).await.ok());
+        }
+    }
+    change_book(Change::Offer(offer));
 }
 
 /// Opens the draft as a share and returns its id.
 pub fn start() -> u64 {
     let id = now_ms();
+    let mut invited = Vec::new();
     change(|data| {
-        let share = std::mem::take(&mut data.state.draft).into_share(id);
-        data.state.shares.insert(0, share);
+        let mut draft = std::mem::take(&mut data.state.draft);
+        invited = std::mem::take(&mut draft.friends);
+        data.state.shares.insert(0, draft.into_share(id));
         data.offered.insert(id, std::mem::take(&mut data.drafted));
     });
+    for code in invited {
+        change_book(Change::Invite {
+            id,
+            code,
+            invited: true,
+        });
+    }
     retry(id);
     id
 }
@@ -445,6 +685,7 @@ pub fn retry(id: u64) {
 
 pub fn stop(id: u64) {
     tell(ToWorker::StopHosting(id), []);
+    change_book(Change::Close(id));
     change(|data| {
         data.offered.remove(&id);
         data.state.shares.retain(|share| {

@@ -15,7 +15,7 @@ mod system;
 #[path = "desktop.rs"]
 mod system;
 
-pub use friends::{change_book, look, meet};
+pub use friends::{change_book, look, meet, meet_again};
 pub use guest::*;
 pub use nearby::*;
 pub use system::*;
@@ -30,9 +30,9 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use system::{folder, keep_running, release, reopen, shares_changed};
 use tailcat::Server;
-use tailsend_core::{Entry, Link};
 use tailsend_core::bridge::Traffic;
 use tailsend_core::friends::Change;
+use tailsend_core::{Entry, Link};
 use tokio::runtime::Runtime;
 
 static DATA: LazyLock<Mutex<Data>> = LazyLock::new(Mutex::default);
@@ -319,6 +319,7 @@ pub fn take_opened() -> Option<Link> {
     data().opened.take()
 }
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 /// Called when something outside opens the app with a link.
 fn open_link(url: &str) {
     if let Some(link) = Link::parse(url) {

@@ -3,13 +3,13 @@
 
 mod create;
 mod format;
+mod friends;
 mod home;
 #[cfg(target_arch = "wasm32")]
 mod landing;
 mod onboarding;
 mod platform;
 mod profile;
-#[cfg(target_arch = "wasm32")]
 mod receive;
 mod share;
 mod support;
@@ -18,6 +18,7 @@ mod widgets;
 use dioxus::prelude::*;
 use platform::State;
 use std::time::Duration;
+use tailsend_core::Link;
 use widgets::{Icon, Mark, Symbol};
 
 static CSS: Asset = asset!("/assets/app.css");
@@ -25,11 +26,16 @@ static CSS: Asset = asset!("/assets/app.css");
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Home,
+    Friends,
     Profile,
     Support,
     /// Opened from another page, with a way back to it.
     Create,
     Share(u64),
+    /// A folder someone shared, at `Ui::link`.
+    Folder,
+    /// Someone who may become a friend, behind the code in `Ui::link`.
+    Person,
 }
 
 /// The state every page reads, and the page on show.
@@ -38,6 +44,8 @@ pub struct Ui {
     pub state: Signal<State>,
     pages: Signal<Vec<Page>>,
     pub introducing: Signal<bool>,
+    /// What the pages for folders and people are about.
+    pub link: Signal<String>,
 }
 
 impl Ui {
@@ -50,6 +58,16 @@ impl Ui {
         let mut pages = self.pages;
         pages.write().push(page);
         platform::went_forward();
+    }
+
+    /// Opens what a link leads to.
+    pub fn follow(self, link: &Link) {
+        let mut shown = self.link;
+        shown.set(link.url());
+        self.open(match link {
+            Link::Person(_) => Page::Person,
+            _ => Page::Folder,
+        });
     }
 
     /// Puts a page in the place of this one, so that back skips it.
@@ -79,8 +97,10 @@ fn App() -> Element {
         state: use_signal(platform::state),
         pages: use_signal(|| vec![Page::Home]),
         introducing: use_signal(|| !platform::introduced()),
+        link: use_signal(String::new),
     };
     use_context_provider(|| ui);
+    use_hook(platform::meet_again);
     // Shares live outside the interface, because on Android they outlast the window.
     use_future(move || async move {
         let (mut state, mut pages) = (ui.state, ui.pages);
@@ -90,6 +110,9 @@ fn App() -> Element {
             }
             if platform::take_back() && pages.peek().len() > 1 {
                 pages.write().pop();
+            }
+            if let Some(link) = platform::take_opened() {
+                ui.follow(&link);
             }
             platform::sleep(Duration::from_millis(100)).await;
         }
@@ -107,10 +130,19 @@ fn App() -> Element {
 #[component]
 fn Screen() -> Element {
     #[cfg(target_arch = "wasm32")]
-    if let Some(link) = platform::opened_link() {
+    if let Some(link) = platform::opened_link().filter(|link| !matches!(link, Link::Person(_))) {
         // A recipient came for the files, not for a tour of how to send.
         return rsx! {
-            receive::Receive { link: link.url() }
+            header { class: "bar",
+                // A plain address leaves this share for the sender's side of the app.
+                a { class: "brand", href: "/",
+                    Mark {}
+                    "TailSend"
+                }
+            }
+            main {
+                receive::Receive { link: link.url() }
+            }
         };
     }
     let ui = use_context::<Ui>();
@@ -118,14 +150,14 @@ fn Screen() -> Element {
     rsx! {
         header { class: "bar",
             match page {
-                Page::Home | Page::Profile | Page::Support => rsx! {
+                Page::Home | Page::Friends | Page::Profile | Page::Support => rsx! {
                     span { class: "brand",
                         Mark {}
                         "TailSend"
                     }
                     Tabs { page }
                 },
-                Page::Create | Page::Share(_) => rsx! {
+                Page::Create | Page::Share(_) | Page::Folder | Page::Person => rsx! {
                     button { class: "quiet back", onclick: move |_| platform::go_back(),
                         Icon { symbol: Symbol::Back }
                         "Back"
@@ -137,6 +169,15 @@ fn Screen() -> Element {
             match page {
                 Page::Home => rsx! {
                     home::Home {}
+                },
+                Page::Friends => rsx! {
+                    friends::Friends {}
+                },
+                Page::Folder => rsx! {
+                    receive::Receive { key: "{ui.link}", link: (ui.link)() }
+                },
+                Page::Person => rsx! {
+                    friends::Meet { key: "{ui.link}", link: (ui.link)() }
                 },
                 Page::Profile => rsx! {
                     profile::ProfilePage {}
@@ -154,6 +195,8 @@ fn Screen() -> Element {
         }
         if (ui.introducing)() {
             onboarding::Onboarding {}
+        } else {
+            friends::Question {}
         }
     }
 }
@@ -163,6 +206,7 @@ fn Tabs(page: Page) -> Element {
     let ui = use_context::<Ui>();
     let tabs = [
         (Page::Home, Symbol::Home, "Home"),
+        (Page::Friends, Symbol::People, "Friends"),
         (Page::Profile, Symbol::Person, "Profile"),
         (Page::Support, Symbol::Heart, "Support"),
     ];

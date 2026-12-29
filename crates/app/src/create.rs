@@ -1,3 +1,4 @@
+use crate::friends::Invited;
 use crate::platform::{self, Slot};
 use crate::widgets::{Files, FolderPicture, Icon, Symbol};
 use crate::{Page, Ui, format};
@@ -71,6 +72,14 @@ pub fn Create() -> Element {
             }
         }
         p { class: "muted", "You can close it earlier at any time." }
+        Invited { chosen: draft.friends.clone(), on_change: move |(code, invited)| {
+            platform::edit_draft(|draft| {
+                draft.friends.retain(|other| *other != code);
+                if invited {
+                    draft.friends.push(code);
+                }
+            });
+        } }
         div { class: "row between files-heading",
             div {
                 h2 { "{count}" }

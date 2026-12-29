@@ -1,3 +1,4 @@
+use crate::friends::{SharedWithMe, has_folders};
 use crate::platform::{self, Hosting, Share};
 use crate::widgets::{FolderPicture, Icon, Symbol};
 use crate::{Page, Ui, format};
@@ -7,12 +8,15 @@ use dioxus::prelude::*;
 pub fn Home() -> Element {
     let ui = use_context::<Ui>();
     let state = ui.state.read();
-    if state.shares.is_empty() {
+    if state.shares.is_empty() && !has_folders(&state.book) {
         return rsx! {
             Welcome { unfinished: !state.draft.files.is_empty() }
         };
     }
-    let count = format::count(state.shares.len(), "open share", "open shares");
+    let count = match state.shares.len() {
+        0 => "No open shares".into(),
+        n => format::count(n, "open share", "open shares"),
+    };
     rsx! {
         div { class: "row between heading",
             div {
@@ -29,7 +33,10 @@ pub fn Home() -> Element {
                 Folder { key: "{share.id}", share: share.clone() }
             }
         }
-        p { class: "notice", {platform::KEEP_OPEN} }
+        if !state.shares.is_empty() {
+            p { class: "notice", {platform::KEEP_OPEN} }
+        }
+        SharedWithMe {}
     }
 }
 

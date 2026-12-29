@@ -87,7 +87,11 @@ async fn run(id: u64, turn: u64, offer: Arc<Offer>, patient: bool) {
     }
     // The long link carries the address itself, so sharing works even without the site's storage.
     let long = Link::Address(address.clone());
-    let link = if stored { Link::Code(code.clone()) } else { long };
+    let link = if stored {
+        Link::Code(code.clone())
+    } else {
+        long
+    };
     show(id, turn, Hosting::Open(link.url()));
     friends::offer(id);
 

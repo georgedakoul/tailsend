@@ -1,17 +1,12 @@
-use crate::format;
-use crate::platform::{self, is_apple_mobile, listen_as_guest, set_busy, tell};
-use crate::widgets::{Avatar, FolderPicture, Mark, Preview};
-use dioxus::prelude::*;
-use js_sys::{Array, Function, Promise, Reflect};
-use std::collections::{BTreeSet, HashMap};
-use tailsend_core::bridge::{FromWorker, ToWorker};
-use tailsend_core::{Entry, Folder, display_name, picture_url, safe_name};
-use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
-use web_sys::{File, HtmlAnchorElement, Url};
+//! The folder someone else shared.
 
-/// Opening a larger picture would cost more waiting than looking at it is worth.
-const VIEW_LIMIT: u64 = 60_000_000;
+use crate::format;
+use crate::platform::{self, Destination, Heard, VIEW_LIMIT};
+use crate::widgets::{Avatar, FolderPicture, Preview};
+use dioxus::prelude::*;
+use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
+use tailsend_core::{Entry, Folder, Link, display_name, picture_url, safe_name};
 
 #[derive(Clone, PartialEq)]
 enum Contact {
@@ -27,7 +22,7 @@ struct Saving {
     bytes: HashMap<usize, u64>,
     done: usize,
     failed: Vec<(usize, String)>,
-    started: f64,
+    started: u64,
     running: bool,
     to_folder: bool,
 }
@@ -41,8 +36,6 @@ struct Visit {
     thumbs: Signal<HashMap<usize, String>>,
     chosen: Signal<BTreeSet<usize>>,
     saving: Signal<Option<Saving>>,
-    /// Files waiting for the share sheet, which only a tap may open.
-    waiting: Signal<Vec<File>>,
     viewing: Signal<Option<usize>>,
     picture: Signal<Option<(usize, String)>>,
 }
@@ -56,38 +49,28 @@ pub fn Receive(link: String) -> Element {
         thumbs: use_signal(HashMap::new),
         chosen: use_signal(BTreeSet::new),
         saving: use_signal(|| None),
-        waiting: use_signal(Vec::new),
         viewing: use_signal(|| None),
         picture: use_signal(|| None),
     };
-    let open = {
-        let link = link.clone();
-        move || {
-            let mut contact = visit.contact;
-            contact.set(Contact::Connecting);
-            tell(ToWorker::Open(link.clone()), []);
-        }
+    let link = Link::parse(&link).unwrap_or(Link::Address(link));
+    let open = move || {
+        let mut contact = visit.contact;
+        contact.set(Contact::Connecting);
+        platform::open_folder(&link);
     };
     let retry = open.clone();
-    use_hook(move || {
-        // The worker calls from outside Dioxus, which needs the runtime to wake the interface.
-        let runtime = dioxus::core::Runtime::current();
-        let scope = dioxus::core::current_scope_id();
-        listen_as_guest(Box::new(move |message, beside| {
-            runtime.in_scope(scope, || visit.hear(message, beside));
-        }));
-        open();
+    use_hook(open);
+    use_drop(platform::leave_folder);
+    use_future(move || async move {
+        loop {
+            platform::heard()
+                .into_iter()
+                .for_each(|heard| visit.hear(heard));
+            platform::sleep(Duration::from_millis(60)).await;
+        }
     });
     let files = visit.files.read();
     rsx! {
-        header { class: "bar",
-            // A plain address leaves this share for the sender's side of the app.
-            a { class: "brand", href: "/",
-                Mark {}
-                "TailSend"
-            }
-        }
-        main {
             match &*visit.contact.read() {
                 Contact::Connecting => rsx! {
                     section { class: "hero", "aria-live": "polite",
@@ -114,7 +97,6 @@ pub fn Receive(link: String) -> Element {
                     }
                     Dock { visit }
                 },
-            }
         }
         if let Some(id) = *visit.viewing.read() {
             Viewer { visit, id }
@@ -123,96 +105,72 @@ pub fn Receive(link: String) -> Element {
 }
 
 impl Visit {
-    fn hear(self, message: FromWorker, beside: Option<JsValue>) {
+    fn hear(self, heard: Heard) {
         let Self {
             mut contact,
             mut files,
             mut about,
             mut thumbs,
             mut saving,
-            mut waiting,
             mut picture,
             ..
         } = self;
-        let url = || {
-            let blob: web_sys::Blob = beside.clone()?.dyn_into().ok()?;
-            Url::create_object_url_with_blob(&blob).ok()
-        };
-        match message {
-            FromWorker::Files(mut folder) => {
+        match heard {
+            Heard::Folder(mut folder) => {
                 let entries = std::mem::take(&mut folder.files);
                 for (id, entry) in entries.iter().enumerate() {
                     if entry.mime.starts_with("image/") || entry.mime.starts_with("video/") {
-                        tell(ToWorker::Thumb(id), []);
+                        platform::want_thumb(id);
                     }
                 }
                 files.set(entries);
                 about.set(folder);
                 contact.set(Contact::Connected);
             }
-            FromWorker::Unreachable => contact.set(Contact::Unreachable),
-            FromWorker::Thumb(id) => {
-                if let Some(url) = url() {
-                    thumbs.write().insert(id, url);
+            Heard::Unreachable => contact.set(Contact::Unreachable),
+            Heard::Thumb(id, url) => {
+                thumbs.write().insert(id, url);
+            }
+            Heard::Picture(id, url) => {
+                if let Some((_, old)) = picture.replace(Some((id, url))) {
+                    platform::forget_picture(&old);
                 }
             }
-            FromWorker::View(id) => {
-                if let Some(url) = url()
-                    && let Some((_, old)) = picture.replace(Some((id, url)))
-                {
-                    let _ = Url::revoke_object_url(&old);
-                }
-            }
-            FromWorker::Progress { id, bytes } => {
+            Heard::Progress { id, bytes } => {
                 if let Some(saving) = &mut *saving.write() {
                     saving.bytes.insert(id, bytes);
                 }
             }
-            FromWorker::Saved(id) => {
+            Heard::Saved(id) => {
                 let size = files.read().get(id).map_or(0, |entry| entry.size);
                 if let Some(saving) = &mut *saving.write() {
                     saving.done += 1;
                     saving.bytes.insert(id, size);
                 }
-                if let Some(file) = beside.and_then(|file| file.dyn_into::<File>().ok()) {
-                    if is_apple_mobile() {
-                        waiting.write().push(file);
-                    } else {
-                        download(&file);
-                    }
-                }
             }
-            FromWorker::SaveFailed { id, reason } => {
+            Heard::SaveFailed { id, reason } => {
                 if let Some(saving) = &mut *saving.write() {
                     saving.failed.push((id, reason));
                 }
             }
-            FromWorker::SaveEnded => {
-                set_busy(false);
+            Heard::SaveEnded => {
                 if let Some(saving) = &mut *saving.write() {
                     saving.running = false;
                 }
             }
-            _ => (),
         }
     }
 
-    fn save(self, ids: Vec<usize>, folder: Option<JsValue>) {
-        let Self {
-            mut saving,
-            mut waiting,
-            ..
-        } = self;
-        waiting.write().clear();
+    fn save(self, ids: Vec<usize>, to: Destination) {
+        let mut saving = self.saving;
         saving.set(Some(Saving {
             ids: ids.clone(),
-            started: js_sys::Date::now(),
+            started: platform::now_ms(),
             running: true,
-            to_folder: folder.is_some(),
+            to_folder: to.is_some(),
             ..Default::default()
         }));
-        set_busy(true);
-        tell(ToWorker::Save(ids), folder);
+        platform::save(ids, to);
     }
 
     /// The selection, or everything when nothing is selected.
@@ -345,7 +303,7 @@ fn view(visit: Visit, id: usize) {
         .is_some_and(|e| e.size <= VIEW_LIMIT);
     let loaded = matches!(&*visit.picture.read(), Some((shown, _)) if *shown == id);
     if small && !loaded {
-        tell(ToWorker::View(id), []);
+        platform::want_picture(id);
     }
 }
 
@@ -426,10 +384,9 @@ fn Viewer(visit: Visit, id: usize) -> Element {
 
 #[component]
 fn Dock(visit: Visit) -> Element {
-    let Visit {
-        saving, waiting, ..
-    } = visit;
-    let saving = saving.read();
+    let saving = visit.saving.read();
+    // Handing files over changes nothing on this page, but it does change the state.
+    let _ = use_context::<crate::Ui>().state.read();
     let wanted = visit.wanted();
     let what = match visit.chosen.read().len() {
         0 => "all".to_owned(),
@@ -440,14 +397,14 @@ fn Dock(visit: Visit) -> Element {
             Running { visit, saving: saving.clone() }
         };
     }
-    let folders = has_folder_picker();
+    let folders = platform::can_pick_folder();
     rsx! {
         div { class: "dock",
             if let Some(saving) = saving.as_ref() {
                 Outcome { visit, saving: saving.clone() }
             }
-            if !waiting.read().is_empty() {
-                button { class: "primary big", onclick: move |_| open_share_sheet(visit), "Save to Photos or Files" }
+            if platform::files_waiting() > 0 {
+                button { class: "primary big", onclick: move |_| platform::hand_over_files(), "Save to Photos or Files" }
             } else if folders {
                 div { class: "row",
                     button {
@@ -457,9 +414,8 @@ fn Dock(visit: Visit) -> Element {
                             move |_| {
                                 let wanted = wanted.clone();
                                 async move {
-                                    // Closing the picker is a change of mind, not an error.
-                                    if let Ok(folder) = pick_folder().await {
-                                        visit.save(wanted, Some(folder));
+                                    if let Some(folder) = platform::pick_folder().await {
+                                        visit.save(wanted, folder);
                                     }
                                 }
                             }
@@ -488,7 +444,7 @@ fn Running(visit: Visit, saving: Saving) -> Element {
     let total = visit.size_of(&saving.ids);
     let arrived: u64 = saving.bytes.values().sum();
     let percent = (arrived * 100).checked_div(total).unwrap_or(0);
-    let seconds = (js_sys::Date::now() - saving.started) / 1000.0;
+    let seconds = platform::now_ms().saturating_sub(saving.started) as f64 / 1000.0;
     let speed = format::size((arrived as f64 / seconds.max(0.5)) as u64);
     let current = saving.done + saving.failed.len() + 1;
     let count = saving.ids.len();
@@ -499,14 +455,14 @@ fn Running(visit: Visit, saving: Saving) -> Element {
                 span { class: "muted", "{format::size(arrived)} of {format::size(total)}, {speed}/s" }
             }
             progress { max: "100", value: "{percent}", "aria-label": "Saving" }
-            button { class: "secondary", onclick: move |_| tell(ToWorker::CancelSave, []), "Cancel" }
+            button { class: "secondary", onclick: move |_| platform::cancel_save(), "Cancel" }
         }
     }
 }
 
 #[component]
 fn Outcome(visit: Visit, saving: Saving) -> Element {
-    let ready = !visit.waiting.read().is_empty();
+    let ready = platform::files_waiting() > 0;
     let count = format::count(saving.done, "file", "files");
     let files = visit.files.read();
     rsx! {
@@ -531,55 +487,4 @@ fn Outcome(visit: Visit, saving: Saving) -> Element {
             }
         }
     }
-}
-
-fn download(file: &File) {
-    let Ok(url) = Url::create_object_url_with_blob(file) else {
-        return;
-    };
-    let window = web_sys::window().expect("the page has a window");
-    let document = window.document().expect("the page has a document");
-    let link: HtmlAnchorElement = document
-        .create_element("a")
-        .expect("a is an element")
-        .unchecked_into();
-    link.set_href(&url);
-    link.set_download(&file.name());
-    link.click();
-    // The browser copies the file after the click, and gives no sign when it is done.
-    spawn(async move {
-        platform::sleep(std::time::Duration::from_secs(600)).await;
-        let _ = Url::revoke_object_url(&url);
-    });
-}
-
-fn open_share_sheet(visit: Visit) {
-    let mut waiting = visit.waiting;
-    let files: Array = waiting.read().iter().collect();
-    let data = web_sys::ShareData::new();
-    data.set_files(&files);
-    let promise = web_sys::window()
-        .expect("the page has a window")
-        .navigator()
-        .share_with_data(&data);
-    spawn(async move {
-        // Files stay ready when the sheet is dismissed, so that another try costs nothing.
-        if JsFuture::from(promise).await.is_ok() {
-            waiting.write().clear();
-        }
-    });
-}
-
-fn has_folder_picker() -> bool {
-    let window = web_sys::window().expect("the page has a window");
-    Reflect::has(&window, &"showDirectoryPicker".into()).unwrap_or(false)
-}
-
-async fn pick_folder() -> Result<JsValue, JsValue> {
-    let window = web_sys::window().expect("the page has a window");
-    let picker: Function = Reflect::get(&window, &"showDirectoryPicker".into())?.dyn_into()?;
-    let options = js_sys::Object::new();
-    Reflect::set(&options, &"mode".into(), &"readwrite".into())?;
-    let promise: Promise = picker.call1(&window, &options)?.dyn_into()?;
-    JsFuture::from(promise).await
 }

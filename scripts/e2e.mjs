@@ -1,4 +1,5 @@
 // Sends real files between two browsers over the real relays and compares hashes.
+// FRIENDS=1 runs only the part about friends.
 // With WEBKIT=1 it also plays an iPhone, as recipient and as sender.
 // Usage: PLAYWRIGHT=/path/to/playwright-core CHROME=/usr/bin/chromium node scripts/e2e.mjs [shots-dir] [MB]
 import { createHash, randomBytes } from "node:crypto";
@@ -114,6 +115,10 @@ const files = {
   "Empty.txt": Buffer.alloc(0),
 };
 for (const [name, data] of Object.entries(files)) writeFileSync(join(folder, name), data);
+if (process.env.FRIENDS) {
+  await friends();
+  process.exit(0);
+}
 const chooser = host.waitForEvent("filechooser");
 await host.getByRole("button", { name: "Choose files" }).click();
 await (await chooser).setFiles(Object.keys(files).map((name) => join(folder, name)));
@@ -246,6 +251,94 @@ await host.getByRole("button", { name: "Profile", exact: true }).click();
 await host.locator(".photo img").waitFor();
 assert.equal(await host.getByLabel("Your name").inputValue(), "Μαρία", "the profile is remembered");
 
+async function friends() {
+  const join_ = async (name) => {
+    const page = await open(origin, phone);
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Next" }).click();
+    await page.getByLabel("Your name").fill(name);
+    await page.getByRole("button", { name: "Get started" }).click();
+    return page;
+  };
+  const tab = (page, name) => page.getByRole("button", { name, exact: true }).click();
+  const ann = await join_("Ann");
+  await tab(ann, "Friends");
+  const code = await ann.locator(".my-code .link").innerText();
+  assert.match(code, /#@[1-9A-HJ-NP-Za-km-z]{10}$/);
+  await shot(ann, "friends-empty");
+  const bob = await join_("Bob");
+  await tab(bob, "Friends");
+  // Ann's address takes a moment to reach the site.
+  await until(() => records.size >= 2);
+  await bob.getByLabel("A friend's link").fill(code);
+  await bob.getByRole("heading", { name: "Ann" }).waitFor({ timeout: 40_000 });
+  await shot(bob, "meet");
+  await bob.getByRole("button", { name: "Add friend" }).click();
+  await ann.getByRole("heading", { name: "Bob wants to be your friend" }).waitFor({ timeout: 40_000 });
+  await shot(ann, "request");
+  await ann.getByRole("button", { name: "Accept" }).last().click();
+  await bob.getByText("You are friends.").waitFor({ timeout: 40_000 });
+  await bob.getByRole("button", { name: "Back" }).click();
+
+  const share = async (file, name) => {
+    await tab(ann, "Home");
+    await ann.getByRole("button", { name: "New share" }).click();
+    const chooser = ann.waitForEvent("filechooser");
+    await ann.getByRole("button", { name: "Choose files" }).click();
+    await (await chooser).setFiles(join(folder, file));
+    await ann.getByLabel("Name").fill(name);
+    await ann.getByRole("checkbox", { name: "Bob" }).check();
+    await shot(ann, "invite");
+    await ann.getByRole("button", { name: "Create link" }).click();
+    await bob.getByRole("heading", { name: "Ann wants to share files with you" }).waitFor({ timeout: 60_000 });
+  };
+  await share("Portrait.jpg", "Secret plans");
+  await shot(bob, "offer");
+  // Before the answer Bob's device has neither the name nor the picture nor the link.
+  const known = await bob.evaluate(() => document.body.innerHTML + JSON.stringify(localStorage));
+  assert.ok(!known.includes("Secret plans"), "the name arrives only after accepting");
+  assert.equal(JSON.parse(await bob.evaluate(() => localStorage["tailsend-friends"])).friends[0].offers[0].offer.link, "");
+  await bob.getByRole("button", { name: "Accept" }).click();
+  await ann.getByText("Accepted").waitFor({ timeout: 40_000 }).catch(async (error) => {
+    console.log("ANN", await ann.evaluate(() => localStorage["tailsend-friends"].slice(0, 1500)), "\nBOB", await bob.evaluate(() => localStorage["tailsend-friends"].slice(0, 1500)), errors);
+    await shot(ann, "fail-ann"); await shot(bob, "fail-bob");
+    throw error;
+  });
+  await shot(ann, "accepted");
+  await bob.getByRole("button", { name: /Secret plans/ }).waitFor({ timeout: 40_000 });
+  await shot(bob, "shared-with-me");
+  await bob.getByRole("button", { name: /Secret plans/ }).click();
+  await bob.getByRole("heading", { name: "Secret plans" }).waitFor({ timeout: 40_000 });
+  const save = bob.waitForEvent("download");
+  await bob.getByRole("button", { name: "Downloads" }).click();
+  assert.equal(sha(readFileSync(await (await save).path())), sha(files["Portrait.jpg"]));
+  await bob.getByRole("button", { name: "Back" }).click();
+
+  // It leaves Bob's list when Ann stops, and a refusal is seen by Ann.
+  await ann.getByRole("button", { name: "Stop sharing" }).click();
+  await ann.getByRole("button", { name: "Close the link" }).click();
+  await bob.getByRole("button", { name: /Secret plans/ }).waitFor({ state: "detached", timeout: 40_000 });
+  await share("Sunset.jpg", "More plans");
+  await bob.getByRole("button", { name: "Decline" }).click();
+  await ann.getByText("Declined").waitFor({ timeout: 40_000 });
+
+  // A new visit remembers the friend, and a removal reaches the other side.
+  await ann.close();
+  await bob.reload();
+  await tab(bob, "Friends");
+  await bob.locator(".people").getByText("Ann").waitFor();
+  await shot(bob, "friends");
+  assert.equal(await bob.getByRole("alertdialog").count(), 0);
+  console.log("friends ok");
+}
+
+async function until(condition) {
+  for (let i = 0; i < 200; i++) {
+    if (condition()) return;
+    await new Promise((next) => setTimeout(next, 200));
+  }
+  throw new Error("nothing happened for 40 seconds");
+}
+
 async function iphone() {
   const before = new Set(records.keys());
   const safari = await webkit.launch();
@@ -297,6 +390,8 @@ async function iphone() {
   for (const id of records.keys()) if (!before.has(id)) records.delete(id);
   console.log("iphone ok");
 }
+
+await friends();
 
 const unexpected = errors.filter((text) => !/ERR_INTERNET_DISCONNECTED|WebSocket|status of (404|500)/.test(text));
 assert.deepEqual(unexpected, []);

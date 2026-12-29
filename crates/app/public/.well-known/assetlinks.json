@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.koulouris.tailsend",
+      "sha256_cert_fingerprints": [
+        "85:76:06:C1:A1:59:0D:B1:22:D0:86:B1:4E:D8:46:2E:D2:E0:44:8E:6F:40:4C:9E:13:63:61:0A:52:D0:64:69"
+      ]
+    }
+  }
+]

@@ -100,6 +100,10 @@ pub fn meet() {
     RUNTIME.spawn(run());
 }
 
+/// The native app met its friends when it started.
+pub fn meet_again() {}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn set_visible(visible: bool) {
     let before = VISIBLE.swap(visible, Ordering::Relaxed);
     if visible && !before {
@@ -126,6 +130,7 @@ pub fn offer(id: u64) {
 
 /// Asks who is behind a code. The answer appears in the state.
 pub fn look(code: String) {
+    meet();
     change(|data| data.state.looked = None);
     RUNTIME.spawn(async move {
         let card = friends::look(&Here, &code).await.ok();
@@ -157,7 +162,7 @@ async fn run() {
                 visit(news, false);
             }
         };
-        match road::listen(key, preshared_key, FRIENDS_PORT, move |s| welcome(s)).await {
+        match road::listen(key, preshared_key, FRIENDS_PORT, welcome).await {
             Ok(server) => break server,
             Err(_) => tokio::time::sleep(Duration::from_secs(15)).await,
         }
