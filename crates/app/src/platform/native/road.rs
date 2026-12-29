@@ -3,8 +3,9 @@
 use super::RUNTIME;
 use std::collections::HashMap;
 use std::io::{Error, Result};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 use std::time::Duration;
+use tailcat::runtime::CONNECTION_INFO;
 use tailcat::{Client, PrivateKey, Region, Server, ServerConfig, TcpHandler, protocol};
 use tailsend_core::{Code, Conn, Link, Locker};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -97,29 +98,45 @@ pub async fn listen<F>(
     preshared_key: [u8; 32],
     port: u16,
     visit: impl Fn(Stream) -> F + Send + Sync + 'static,
-) -> anyhow::Result<Server>
+) -> anyhow::Result<Arc<Server>>
 where
     F: Future<Output = ()> + Send + 'static,
 {
     let visit = Arc::new(visit);
-    Server::start(ServerConfig {
+    let myself: Arc<OnceLock<Weak<Server>>> = Arc::default();
+    let running = myself.clone();
+    let server = Server::start(ServerConfig {
         key: Some(PrivateKey(key)),
         preshared_key: Some(preshared_key),
         region: Some(nearest_relay().await?),
         on_tcp: Some(Arc::new(move |asked| {
-            let visit = visit.clone();
+            let (visit, running) = (visit.clone(), running.clone());
             let handler: TcpHandler = Arc::new(move |bytes| {
-                Box::pin(visit(Stream {
+                let visiting = visit(Stream {
                     bytes,
                     _tunnel: None,
-                }))
+                });
+                let running = running.clone();
+                Box::pin(async move {
+                    visiting.await;
+                    // Every visit comes under a key of its own. Upstream would go on greeting the
+                    // ones that left, a packet every few seconds for each.
+                    let guest = CONNECTION_INFO.try_with(|info| info.peer_key);
+                    let server = running.get().and_then(Weak::upgrade);
+                    if let (Ok(guest), Some(server)) = (guest, server) {
+                        let _ = server.disconnect_client(guest).await;
+                    }
+                })
             });
             (asked == port).then_some(handler)
         })),
         served_tcp_ports: Some(vec![(port, port)]),
         ..Default::default()
     })
-    .await
+    .await?;
+    let server = Arc::new(server);
+    let _ = myself.set(Arc::downgrade(&server));
+    Ok(server)
 }
 
 /// Upstream measures relays over UDP and picks one at random, perhaps on another continent, where

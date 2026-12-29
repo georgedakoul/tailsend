@@ -133,7 +133,7 @@ pub async fn remove_link(saved: &Saved) {
     withdraw(&code(saved), &saved.owner).await;
 }
 
-async fn serve_offer(offer: Arc<Offer>) -> anyhow::Result<Server> {
+async fn serve_offer(offer: Arc<Offer>) -> anyhow::Result<Arc<Server>> {
     let (key, preshared_key) = (offer.saved.key, offer.saved.preshared_key);
     road::listen(key, preshared_key, PORT, move |stream| {
         let visit = Visit {

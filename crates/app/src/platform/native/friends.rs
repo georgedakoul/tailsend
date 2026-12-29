@@ -12,7 +12,9 @@ use tailsend_core::friends::{self, Bond, Book, Change, Circle};
 use tailsend_core::{Code, FRIENDS_PORT, Link, random};
 use tokio::sync::Notify;
 
-const VISIT_EVERY: Duration = Duration::from_secs(60);
+/// Friends tell each other of news at once, so this only catches what got lost.
+const VISIT_EVERY: Duration = Duration::from_secs(600);
+const PATIENCE: Duration = Duration::from_secs(45);
 const RENEW_LINK: Duration = Duration::from_secs(12 * 3600);
 
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -133,13 +135,18 @@ pub fn look(code: String) {
     meet();
     change(|data| data.state.looked = None);
     RUNTIME.spawn(async move {
-        let card = friends::look(&Here, &code).await.ok();
+        let card = ask(&code).await;
         change(|data| data.state.looked = Some((code, card)));
     });
 }
 
 pub async fn card(code: &Code) -> Option<friends::Card> {
-    friends::look(&Here, code.as_str()).await.ok()
+    ask(code.as_str()).await
+}
+
+async fn ask(code: &str) -> Option<friends::Card> {
+    let looking = friends::look(&Here, code);
+    tokio::time::timeout(PATIENCE, looking).await.ok()?.ok()
 }
 
 /// My own address, once I can be reached.
@@ -149,8 +156,17 @@ pub fn address() -> Option<String> {
 
 fn visit(codes: Vec<String>, news: bool) {
     for code in codes {
-        // A friend who is away hears of it on the next visit.
-        RUNTIME.spawn(async move { drop(friends::sync(&Here, &code, news).await) });
+        RUNTIME.spawn(async move {
+            // The shared relays lose an attempt now and then. A friend who is away hears of it
+            // when they come back and visit.
+            for _ in 0..if news { 3 } else { 1 } {
+                let visit = friends::sync(&Here, &code, news);
+                if matches!(tokio::time::timeout(PATIENCE, visit).await, Ok(Ok(()))) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        });
     }
 }
 
@@ -158,7 +174,8 @@ async fn run() {
     let (key, preshared_key) = keys(&data().state.book.identity);
     let server = loop {
         let welcome = async |stream| {
-            if let Ok(news) = friends::welcome(&Here, stream).await {
+            let welcome = friends::welcome(&Here, stream);
+            if let Ok(Ok(news)) = tokio::time::timeout(PATIENCE, welcome).await {
                 visit(news, false);
             }
         };
@@ -186,7 +203,8 @@ async fn run() {
         }
         if VISIBLE.load(Ordering::Relaxed) {
             let codes = data().state.book.to_visit();
-            visit(codes, false);
+            // "I am back" is news, and makes them visit too.
+            visit(codes, true);
         }
         let _ = tokio::time::timeout(VISIT_EVERY, WAKE.notified()).await;
     }

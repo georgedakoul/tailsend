@@ -59,7 +59,7 @@ struct Live {
     saved: Arc<Saved>,
     files: Arc<Vec<Offered>>,
     counters: Arc<Counters>,
-    server: Option<Server>,
+    server: Option<Arc<Server>>,
     /// Counts openings, so that one overtaken by a retry or a stop throws its result away.
     turn: u64,
 }

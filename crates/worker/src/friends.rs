@@ -1,20 +1,26 @@
-use crate::host::{RENEW_LINK_MS, listen};
+use crate::host::{RENEW_LINK_MS, close, listen};
 use crate::js::{self, TailcatConn};
 use crate::links::ShortLink;
 use crate::post;
-use futures_util::future::join_all;
+use futures_util::future::{Either, select};
 use gloo_timers::future::TimeoutFuture;
 use js_sys::Uint8Array;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{Error, Result};
+use std::pin::pin;
 use std::rc::Rc;
 use tailsend_core::bridge::FromWorker;
 use tailsend_core::friends::{Book, Change, Circle, look, sync, welcome};
 use tailsend_core::{Code, FRIENDS_PORT, Locker};
+use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
 
-const VISIT_EVERY_MS: u32 = 60_000;
+/// Friends tell each other of news at once, so this only catches what got lost.
+const VISIT_EVERY_MS: u32 = 600_000;
+const PATIENCE_MS: u32 = 45_000;
+/// Upstream keeps a place for everyone who ever visited, and has 1024.
+const MOST_VISITORS: u32 = 500;
 
 struct Shared {
     book: RefCell<Book>,
@@ -51,7 +57,7 @@ impl Friends {
     pub fn look(&self, code: String) {
         let friends = self.clone();
         spawn_local(async move {
-            let card = look(&friends, &code).await.ok();
+            let card = in_time(look(&friends, &code)).await.ok();
             post(&FromWorker::Looked { code, card }, None);
         });
     }
@@ -59,50 +65,77 @@ impl Friends {
     fn visit(&self, codes: Vec<String>, news: bool) {
         for code in codes {
             let friends = self.clone();
-            // A friend who is away hears of it on the next visit.
-            spawn_local(async move { drop(sync(&friends, &code, news).await) });
+            spawn_local(async move {
+                // The shared relays lose an attempt now and then. A friend who is away hears of it
+                // when they come back and visit.
+                for _ in 0..if news { 3 } else { 1 } {
+                    if in_time(sync(&friends, &code, news)).await.is_ok() {
+                        return;
+                    }
+                    TimeoutFuture::new(10_000).await;
+                }
+            });
         }
     }
 
     async fn run(self) {
-        let identity = self.0.book.borrow().identity.clone();
-        let visitors = self.clone();
-        let opened = loop {
-            let visitors = visitors.clone();
+        let mut link: Option<ShortLink> = None;
+        loop {
+            let visitors = Rc::new(Cell::new(0));
+            let (listener, address) = self.open(visitors.clone()).await;
+            let link = link.get_or_insert_with(|| {
+                let book = self.0.book.borrow();
+                let code = Code::parse(&book.code).unwrap_or_else(Code::random);
+                ShortLink::existing(code, book.owner.clone())
+            });
+            let mut renewed = f64::MIN;
+            while visitors.get() < MOST_VISITORS {
+                let now = js_sys::Date::now();
+                if now - renewed > RENEW_LINK_MS && link.publish(&address).await.is_ok() {
+                    renewed = now;
+                }
+                let codes = self.0.book.borrow().to_visit();
+                // "I am back" is news, and makes them visit too.
+                self.visit(codes, true);
+                TimeoutFuture::new(VISIT_EVERY_MS).await;
+            }
+            // Opens again under the same address, with all places free.
+            close(&listener);
+        }
+    }
+
+    /// Waits for friends at my permanent address.
+    async fn open(&self, visitors: Rc<Cell<u32>>) -> (JsValue, String) {
+        loop {
+            let (friends, visitors) = (self.clone(), visitors.clone());
             let on_connection = move |port, conn| {
+                visitors.set(visitors.get() + 1);
                 if port != FRIENDS_PORT {
                     return;
                 }
-                let friends = visitors.clone();
+                let friends = friends.clone();
                 spawn_local(async move {
-                    if let Ok(news) = welcome(&friends, conn).await {
+                    if let Ok(news) = in_time(welcome(&friends, conn)).await {
                         friends.visit(news, false);
                     }
                 });
             };
+            let identity = self.0.book.borrow().identity.clone();
             match listen(&identity, on_connection).await {
-                Ok(opened) => break opened,
+                Ok((listener, address, identity)) => {
+                    self.with(|book| book.identity = identity);
+                    return (listener, address);
+                }
                 Err(_) => TimeoutFuture::new(15_000).await,
             }
-        };
-        let (_listener, address, identity) = opened;
-        let link = self.with(|book| {
-            book.identity = identity;
-            let code = Code::parse(&book.code).unwrap_or_else(Code::random);
-            ShortLink::existing(code, book.owner.clone())
-        });
-        let mut renewed = f64::MIN;
-        loop {
-            let now = js_sys::Date::now();
-            if now - renewed > RENEW_LINK_MS && link.publish(&address).await.is_ok() {
-                renewed = now;
-            }
-            let codes = self.0.book.borrow().to_visit();
-            for some in codes.chunks(6) {
-                join_all(some.iter().map(|code| sync(&self, code, false))).await;
-            }
-            TimeoutFuture::new(VISIT_EVERY_MS).await;
         }
+    }
+}
+
+async fn in_time<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    match select(pin!(work), TimeoutFuture::new(PATIENCE_MS)).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => Err(Error::other("no answer")),
     }
 }
 

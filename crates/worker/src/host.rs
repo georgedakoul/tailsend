@@ -47,7 +47,7 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.0.stopped.set(true);
-        close(&self.0);
+        close_share(&self.0);
     }
 }
 
@@ -69,19 +69,24 @@ async fn run(share: Rc<Share>) {
         post(&FromWorker::Hosting { id, link }, None);
         watch(&share, &address, short.as_ref()).await;
     }
-    close(&share);
+    close_share(&share);
     if let Some(short) = short {
         // Left alone, the record expires by itself.
         let _ = short.remove().await;
     }
 }
 
-fn close(share: &Share) {
-    if let Some(listener) = share.listener.take()
-        && let Ok(close) = Reflect::get(&listener, &"close".into())
+fn close_share(share: &Share) {
+    if let Some(listener) = share.listener.take() {
+        close(&listener);
+    }
+}
+
+pub fn close(listener: &JsValue) {
+    if let Ok(close) = Reflect::get(listener, &"close".into())
         && let Some(close) = close.dyn_ref::<Function>()
     {
-        let _ = close.call0(&listener);
+        let _ = close.call0(listener);
     }
 }
 
