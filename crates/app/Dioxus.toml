@@ -6,10 +6,6 @@ android_main_activity = "android/MainActivity.kt"
 [web.app]
 title = "TailSend"
 
-# Lets the website hand a link to the installed app. Windows and AppImages register themselves.
-[deep_links]
-schemes = ["tailsend"]
-
 [bundle]
 identifier = "dev.koulouris.tailsend"
 publisher = "Georgios Damianos Koulouris"

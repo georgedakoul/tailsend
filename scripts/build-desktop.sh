@@ -83,6 +83,13 @@ complete_dmg() {
   local plist
   plist=$(ls "$work"/new/*.app/Contents/Info.plist)
   /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string TailSend uses Bluetooth to find people nearby, only while you are visible to them." "$plist"
+  # Lets the website hand a link to the app. Windows and Linux learn it from the app or its package.
+  /usr/libexec/PlistBuddy \
+    -c "Add :CFBundleURLTypes array" \
+    -c "Add :CFBundleURLTypes:0 dict" \
+    -c "Add :CFBundleURLTypes:0:CFBundleURLName string dev.koulouris.tailsend" \
+    -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" \
+    -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string tailsend" "$plist"
   /usr/libexec/PlistBuddy -c "Print" "$plist"
   codesign --force --deep --sign - "$work"/new/*.app
   codesign --verify --deep --strict "$work"/new/*.app

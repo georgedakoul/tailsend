@@ -206,13 +206,19 @@ fn register_appimage(image: &Path) -> std::io::Result<()> {
     const NAME: &str = "tailsend-appimage.desktop";
     let applications = dirs::data_dir().map(|data| data.join("applications"));
     let applications = applications.ok_or(std::io::ErrorKind::NotFound)?;
-    let path = image
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
+    // Outside the large desktops `xdg-open` does not understand quoted names, and people do keep
+    // programs in folders with spaces. So links go through a short way to the image.
+    let way = folder()
+        .ok_or(std::io::ErrorKind::NotFound)?
+        .join("appimage");
+    if std::fs::read_link(&way).ok().as_deref() != Some(image) {
+        let _ = std::fs::remove_file(&way);
+        std::os::unix::fs::symlink(image, &way)?;
+    }
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=TailSend\nExec=\"{path}\" %U\nNoDisplay=true\n\
-         MimeType=x-scheme-handler/{APP_SCHEME};\n"
+        "[Desktop Entry]\nType=Application\nName=TailSend\nExec={} %U\nNoDisplay=true\n\
+         MimeType=x-scheme-handler/{APP_SCHEME};\n",
+        way.display()
     );
     let file = applications.join(NAME);
     if std::fs::read_to_string(&file).is_ok_and(|old| old == entry) {

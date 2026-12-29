@@ -62,9 +62,17 @@ for name, (body, _) in offered.items():
 (data / "introduced").touch()
 PY
 
-"$app" "$PWD/crates/app/assets/photos/pier.jpg" > dist-desktop/try/log.txt 2>&1 &
-process=$!
-sleep 25
+file=$PWD/crates/app/assets/photos/pier.jpg log=$PWD/dist-desktop/try/log.txt
+if [[ $(uname -s) == Darwin ]]; then
+  # As a person opens it. Started any other way, a Mac would not send links to this copy.
+  open --env TAILSEND_DATA="$TAILSEND_DATA" --stdout "$log" --stderr "$log" /Applications/TailSend.app --args "$file"
+  sleep 25
+  process=$(pgrep -x tailsend)
+else
+  "$app" "$file" > "$log" 2>&1 &
+  process=$!
+  sleep 25
+fi
 if ! kill -0 "$process" 2>/dev/null; then
   cat dist-desktop/try/log.txt
   if [[ $(uname -s) != Darwin ]]; then
