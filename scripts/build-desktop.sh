@@ -70,6 +70,23 @@ complete_deb() {
   dpkg-deb --root-owner-group -Zxz -b "$work/root" "$package" >/dev/null
   rm -rf "$work"
 }
+# The bundler adds our Info.plist after signing, which breaks the signature. A Mac would call that
+# download damaged.
+complete_dmg() {
+  local image=$1 work
+  work=$(mktemp -d)
+  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/old" "$image"
+  mkdir "$work/new"
+  cp -R "$work"/old/*.app "$work/new/"
+  hdiutil detach -quiet "$work/old"
+  /usr/libexec/PlistBuddy -c "Print :NSBluetoothAlwaysUsageDescription" "$work"/new/*.app/Contents/Info.plist
+  codesign --force --deep --sign - "$work"/new/*.app
+  codesign --verify --deep --strict "$work"/new/*.app
+  ln -s /Applications "$work/new/Applications"
+  hdiutil create -quiet -ov -volname TailSend -srcfolder "$work/new" -format UDZO "$image"
+  rm -rf "$work"
+}
+if [[ $platform == macos ]]; then complete_dmg "$PWD/$out/tailsend-$name.dmg"; fi
 if [[ $platform == linux ]]; then
   complete_deb "$PWD/$out/tailsend-linux.deb"
   complete_appimage "$PWD/$out/tailsend-linux.AppImage"
