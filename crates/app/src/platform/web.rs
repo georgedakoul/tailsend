@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use tailsend_core::bridge::{FromWorker, ToWorker};
 use tailsend_core::friends::{Book, Change};
-use tailsend_core::{Entry, Link};
+use tailsend_core::{APP_SCHEME, Entry, Link};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
@@ -482,6 +482,37 @@ fn stay_awake(awake: bool) {
 
 pub fn pick() {
     choose("", true, add);
+}
+
+/// A phone shows its photos for these kinds of files, and a file browser for others.
+pub fn pick_media() {
+    choose("image/*,video/*", true, add);
+}
+
+pub fn has_gallery() -> bool {
+    let touch = window().match_media("(pointer: coarse)").ok().flatten();
+    touch.is_some_and(|query| query.matches())
+}
+
+/// Whether an installed app could take over from this page. On an iPhone the page is the app.
+pub fn may_have_app() -> bool {
+    !is_apple_mobile()
+}
+
+/// Hands a link to the installed app. A page cannot find out whether there is one.
+pub fn open_in_app(link: &Link) {
+    let agent = window().navigator().user_agent().unwrap_or_default();
+    let url = if agent.contains("Android") {
+        // Without the fallback, a phone that lacks the app would be sent to the Play Store.
+        let page = js_sys::encode_uri_component(&link.url());
+        format!(
+            "intent://open/{}#Intent;scheme={APP_SCHEME};package=dev.koulouris.tailsend;S.browser_fallback_url={page};end",
+            link.fragment()
+        )
+    } else {
+        link.app_url()
+    };
+    let _ = window().location().set_href(&url);
 }
 
 pub fn pick_picture(slot: Slot) {

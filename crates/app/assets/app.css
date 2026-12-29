@@ -251,6 +251,15 @@ progress::-moz-progress-bar { background: var(--live); }
   .apps ul { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 }
 
+/* Continue in the app. */
+.in-app {
+  display: flex; align-items: center; gap: 12px 14px; flex-wrap: wrap; margin-bottom: 28px; padding: 14px 16px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+}
+.in-app > span { flex: 1 1 200px; display: grid; }
+.in-app b { font-weight: 620; }
+a.button { color: inherit; font-weight: 550; padding: 10px 4px; }
+
 /* A folder: a tab behind, the picture in front. */
 .folder { position: relative; display: block; width: 100%; aspect-ratio: 1.18; }
 .folder::before, .folder::after { content: ""; position: absolute; background: #cfd3d9; }

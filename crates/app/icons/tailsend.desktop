@@ -2,7 +2,8 @@
 Type=Application
 Name=TailSend
 Comment={{comment}}
-Exec={{exec}} %F
+Exec={{exec}} %U
 Icon={{icon}}
+MimeType=x-scheme-handler/tailsend;
 Terminal=false
 Categories=Network;FileTransfer;

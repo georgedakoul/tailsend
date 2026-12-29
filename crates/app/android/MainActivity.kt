@@ -41,6 +41,7 @@ import android.util.Size
 import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -56,6 +57,11 @@ typealias BuildConfig = dev.koulouris.tailsend.BuildConfig
 
 class MainActivity : WryActivity() {
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        Bridge.open(applicationContext, it)
+    }
+    // The phone's own photo picker, with its albums. Unlike a gallery app it lets a share keep its
+    // files after a restart.
+    private val mediaPicker = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
         Bridge.open(applicationContext, it)
     }
     private val coverPicker = registerForActivityResult(ActivityResultContracts.GetContent()) {
@@ -126,6 +132,9 @@ class MainActivity : WryActivity() {
     }
 
     fun pick() = picker.launch(arrayOf("*/*"))
+    fun pickMedia() = mediaPicker.launch(
+        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+    )
     fun pickCover() = coverPicker.launch("image/*")
     fun pickPhoto() = photoPicker.launch("image/*")
 
@@ -187,6 +196,8 @@ object Bridge {
     }
 
     @JvmStatic fun pick() = onScreen { pick() }
+
+    @JvmStatic fun pickMedia() = onScreen { pickMedia() }
 
     @JvmStatic fun pickCover() = onScreen { pickCover() }
 

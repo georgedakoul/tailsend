@@ -117,6 +117,8 @@ fn App() -> Element {
             if platform::take_back() && pages.peek().len() > 1 {
                 pages.write().pop();
             }
+            #[cfg(feature = "desktop")]
+            platform::raise_window();
             if let Some(link) = platform::take_opened() {
                 ui.follow(&link);
             }
@@ -147,6 +149,7 @@ fn Screen() -> Element {
                 }
             }
             main {
+                landing::OpenInApp { link: link.clone() }
                 receive::Receive { link: link.url() }
             }
         };
@@ -183,7 +186,10 @@ fn Screen() -> Element {
                     receive::Receive { key: "{ui.link}", link: (ui.link)() }
                 },
                 Page::Person => rsx! {
-                    friends::Meet { key: "{ui.link}", link: (ui.link)() }
+                    div { key: "{ui.link}",
+                        {open_in_app((ui.link)())}
+                        friends::Meet { link: (ui.link)() }
+                    }
                 },
                 Page::Profile => rsx! {
                     profile::ProfilePage {}
@@ -229,4 +235,19 @@ fn Tabs(page: Page) -> Element {
             }
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn open_in_app(link: String) -> Element {
+    let link = Link::parse(&link);
+    rsx! {
+        if let Some(link) = link {
+            landing::OpenInApp { link }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_in_app(_: String) -> Element {
+    rsx! {}
 }

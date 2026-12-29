@@ -43,6 +43,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="tailsend.koulouris.dev" android:path="/" />
             </intent-filter>
+            <!-- From the website itself, when an app with its own browser showed it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tailsend" android:host="open" />
+            </intent-filter>
         </activity>
         <service
             android:name="dev.dioxus.main.ShareService"

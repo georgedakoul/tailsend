@@ -169,6 +169,15 @@ pub fn pick() {
     call("pick", None);
 }
 
+pub fn has_gallery() -> bool {
+    true
+}
+
+/// Opens the photos and videos of the phone.
+pub fn pick_media() {
+    call("pickMedia", None);
+}
+
 pub fn pick_picture(slot: Slot) {
     match slot {
         Slot::Cover => call("pickCover", None),

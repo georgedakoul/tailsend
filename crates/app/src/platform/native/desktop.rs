@@ -1,16 +1,17 @@
 //! Windows, macOS and Linux.
 
 use super::nearby::noticed;
-use super::{Offered, RUNTIME, Slot, add, picture_of, restore, set_picture};
+use super::{Offered, RUNTIME, Slot, add, open_link, picture_of, restore, set_picture};
 use dioxus::prelude::spawn;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage};
 use rfd::AsyncFileDialog;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
-use tailsend_core::numbered;
+use tailsend_core::{APP_SCHEME, numbered};
 
 pub const KEEP_OPEN: &str = "Links work while TailSend is open and this computer is awake. Close it and they pause, then return with the same link when you open it again.";
 const THUMB_SIDE: u32 = 480;
@@ -31,10 +32,12 @@ pub(super) fn folder() -> Option<&'static PathBuf> {
 pub fn run(app: fn() -> dioxus::prelude::Element) {
     use dioxus::desktop::{Config, LogicalSize, WindowBuilder, icon_from_memory};
 
+    let arguments: Vec<String> = std::env::args().skip(1).map(whole_path).collect();
     // Two processes with the keys of one share would keep taking its guests from each other.
     let _only = match claim_folder() {
         Ok(lock) => lock,
-        Err(reason) => {
+        Err(None) => return hand_over(&arguments),
+        Err(Some(reason)) => {
             rfd::MessageDialog::new()
                 .set_title("TailSend")
                 .set_description(reason)
@@ -42,10 +45,12 @@ pub fn run(app: fn() -> dioxus::prelude::Element) {
             return;
         }
     };
+    register_links();
     restore();
-    // Files dropped on the app's icon, or opened with it, arrive as arguments.
-    let files = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    RUNTIME.spawn_blocking(move || open_all(files));
+    RUNTIME.spawn_blocking(move || {
+        open_arguments(arguments);
+        take_over_requests();
+    });
 
     let window = WindowBuilder::new()
         .with_title("TailSend")
@@ -54,6 +59,13 @@ pub fn run(app: fn() -> dioxus::prelude::Element) {
     let mut config = Config::new()
         .with_window(window)
         .with_background_color((250, 250, 250, 255));
+    // A Mac hands links to the running program instead of starting it with them.
+    config = config.with_custom_event_handler(|event, _| {
+        if let dioxus::desktop::tao::event::Event::Opened { urls } = event {
+            urls.iter().for_each(|url| open_link(url.as_str()));
+            RAISE.store(true, Ordering::Relaxed);
+        }
+    });
     if let Some(folder) = folder() {
         // On Windows the default lies beside the program, where it may not write.
         config = config.with_data_directory(folder.join("webview"));
@@ -70,21 +82,149 @@ pub fn run(app: fn() -> dioxus::prelude::Element) {
         .launch(app);
 }
 
+/// Fails without a reason when another TailSend has the folder.
 #[cfg(feature = "desktop")]
-fn claim_folder() -> Result<File, String> {
-    let folder = folder().ok_or("This computer has no folder for app data.")?;
+fn claim_folder() -> Result<File, Option<String>> {
+    let missing = || Some("This computer has no folder for app data.".to_owned());
+    let folder = folder().ok_or_else(missing)?;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     let lock = builder
-        .create(folder)
+        .create(folder.join(REQUESTS))
         .and_then(|()| File::create(folder.join("lock")))
-        .map_err(|error| format!("TailSend cannot write to {}: {error}", folder.display()))?;
-    match lock.try_lock() {
-        Ok(()) => Ok(lock),
-        Err(_) => Err("TailSend is already open.".into()),
+        .map_err(|error| {
+            let folder = folder.display();
+            Some(format!("TailSend cannot write to {folder}: {error}"))
+        })?;
+    lock.try_lock().map_err(|_| None)?;
+    Ok(lock)
+}
+
+/// Where a second start leaves what it was asked to open, for the TailSend that already runs.
+const REQUESTS: &str = "requests";
+/// Whether the window should come to the front.
+static RAISE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "desktop")]
+fn hand_over(arguments: &[String]) {
+    let Some(folder) = folder() else { return };
+    let name = format!("{}-{}", super::now_ms(), std::process::id());
+    let request = folder.join(REQUESTS).join(name);
+    let json = serde_json::to_vec(arguments).expect("text always serializes");
+    // Written aside first, so that the other side never reads half of it.
+    let unfinished = folder.join("request.tmp");
+    let written = std::fs::write(&unfinished, json);
+    if let Err(error) = written.and_then(|()| std::fs::rename(&unfinished, request)) {
+        eprintln!("telling the open TailSend: {error}");
     }
+}
+
+/// Opens what later starts were asked for, until the program ends.
+fn take_over_requests() {
+    let Some(requests) = folder().map(|folder| folder.join(REQUESTS)) else {
+        return;
+    };
+    loop {
+        std::thread::sleep(Duration::from_millis(400));
+        for request in std::fs::read_dir(&requests).into_iter().flatten().flatten() {
+            let json = std::fs::read(request.path()).unwrap_or_default();
+            let _ = std::fs::remove_file(request.path());
+            open_arguments(serde_json::from_slice(&json).unwrap_or_default());
+            RAISE.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Links start with the scheme the app is registered for. Everything else is a file.
+fn open_arguments(arguments: Vec<String>) {
+    let (links, files): (Vec<_>, Vec<_>) = arguments.into_iter().partition(|text| is_link(text));
+    links.iter().for_each(|link| open_link(link));
+    open_all(files.into_iter().map(PathBuf::from).collect());
+}
+
+fn is_link(argument: &str) -> bool {
+    let scheme = argument.split_once(':').map(|(scheme, _)| scheme);
+    scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case(APP_SCHEME))
+}
+
+/// The program that already runs may have started in another folder.
+#[cfg(feature = "desktop")]
+fn whole_path(argument: String) -> String {
+    if is_link(&argument) {
+        return argument;
+    }
+    let whole = std::path::absolute(&argument).ok();
+    let whole = whole.and_then(|path| path.to_str().map(str::to_owned));
+    whole.unwrap_or(argument)
+}
+
+/// Brings the window to the front if something asked for it.
+#[cfg(feature = "desktop")]
+pub fn raise_window() {
+    if RAISE.swap(false, Ordering::Relaxed) {
+        let window = dioxus::desktop::window();
+        window.set_minimized(false);
+        window.set_visible(true);
+        window.set_focus();
+    }
+}
+
+/// Makes this program the one that opens TailSend links. A Mac reads that from the app itself, and a
+/// Debian package brings its own entry.
+#[cfg(feature = "desktop")]
+fn register_links() {
+    #[cfg(windows)]
+    if let Err(error) = register_with_windows() {
+        eprintln!("registering for links: {error}");
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(image) = std::env::var_os("APPIMAGE")
+        && let Err(error) = register_appimage(Path::new(&image))
+    {
+        eprintln!("registering for links: {error}");
+    }
+}
+
+#[cfg(all(windows, feature = "desktop"))]
+fn register_with_windows() -> Result<(), Box<dyn std::error::Error>> {
+    use windows_registry::CURRENT_USER;
+    let program = std::env::current_exe()?;
+    let scheme = CURRENT_USER.create(format!("Software\\Classes\\{APP_SCHEME}"))?;
+    scheme.set_string("", "URL:TailSend")?;
+    scheme.set_string("URL Protocol", "")?;
+    let command = scheme.create("shell\\open\\command")?;
+    command.set_string("", format!("\"{}\" \"%1\"", program.display()))?;
+    Ok(())
+}
+
+/// An AppImage is not installed, so nothing else tells the desktop about it. The entry stays out of
+/// the menu, which is the user's own.
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+fn register_appimage(image: &Path) -> std::io::Result<()> {
+    const NAME: &str = "tailsend-appimage.desktop";
+    let applications = dirs::data_dir().map(|data| data.join("applications"));
+    let applications = applications.ok_or(std::io::ErrorKind::NotFound)?;
+    let path = image
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=TailSend\nExec=\"{path}\" %U\nNoDisplay=true\n\
+         MimeType=x-scheme-handler/{APP_SCHEME};\n"
+    );
+    let file = applications.join(NAME);
+    if std::fs::read_to_string(&file).is_ok_and(|old| old == entry) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&applications)?;
+    std::fs::write(file, entry)?;
+    let kind = format!("x-scheme-handler/{APP_SCHEME}");
+    std::process::Command::new("xdg-mime")
+        .args(["default", NAME, &kind])
+        .status()?;
+    Ok(())
 }
 
 /// Nothing keeps a desktop program from running.
@@ -141,6 +281,15 @@ pub fn can_install() -> bool {
 
 pub fn can_share() -> bool {
     false
+}
+
+/// A computer has one dialog for all files.
+pub fn has_gallery() -> bool {
+    false
+}
+
+pub fn pick_media() {
+    pick();
 }
 
 pub fn pick() {
@@ -338,6 +487,20 @@ pub fn open_page(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_and_files_are_told_apart() {
+        assert!(is_link("tailsend://open/#k7Fq2xP9mR"));
+        assert!(is_link("TailSend:#k7Fq2xP9mR"));
+        for file in [
+            "/home/a/b.jpg",
+            "C:\\a\\b.jpg",
+            "tailsend.txt",
+            "https://x/#a",
+        ] {
+            assert!(!is_link(file), "{file}");
+        }
+    }
 
     #[test]
     fn thumbnails_are_small_upright_and_never_black_where_clear() {

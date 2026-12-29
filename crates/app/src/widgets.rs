@@ -26,6 +26,7 @@ pub enum Symbol {
     Person,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Phone,
+    Picture,
     Plus,
     Upload,
 }
@@ -48,6 +49,9 @@ pub fn Icon(symbol: Symbol) -> Element {
             "M9 5 A3.2 3.2 0 1 0 9 11.4 A3.2 3.2 0 1 0 9 5 M3 19.5 C3 12.8 15 12.8 15 19.5 M15.5 5.3 A3.2 3.2 0 0 1 15.5 11 M17.5 14 C20 14.8 21 16.8 21 19.5"
         }
         Symbol::Person => "M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 M4.5 20 C4.5 13 19.5 13 19.5 20",
+        Symbol::Picture => {
+            "M4 5 H20 V19 H4 Z M4 16 L9 11 L13 15 L16 12.5 L20 16 M15.5 8.7 A0.8 0.8 0 1 0 15.6 8.7"
+        }
         Symbol::Plus => "M12 5 V19 M5 12 H19",
         Symbol::Upload => "M12 16 V5 M7 10 L12 5 L17 10 M5 19 H19",
     };

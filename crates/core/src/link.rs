@@ -3,6 +3,8 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use sha2::Sha256;
 
 pub const SITE: &str = "https://tailsend.koulouris.dev";
+/// What the apps are registered for with their system.
+pub const APP_SCHEME: &str = "tailsend";
 /// No 0, O, I or l, which people misread.
 const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const CODE_LENGTH: usize = 10;
@@ -38,9 +40,18 @@ impl Link {
     }
 
     pub fn url(&self) -> String {
+        format!("{SITE}/{}", self.fragment())
+    }
+
+    /// The same link in the form that opens an installed app instead of a browser.
+    pub fn app_url(&self) -> String {
+        format!("{APP_SCHEME}://open/{}", self.fragment())
+    }
+
+    pub fn fragment(&self) -> String {
         match self {
-            Self::Address(secret) | Self::Code(Code(secret)) => format!("{SITE}/#{secret}"),
-            Self::Person(Code(secret)) => format!("{SITE}/#@{secret}"),
+            Self::Address(secret) | Self::Code(Code(secret)) => format!("#{secret}"),
+            Self::Person(Code(secret)) => format!("#@{secret}"),
         }
     }
 }
@@ -152,6 +163,7 @@ mod tests {
             Link::Person(Code::random()),
         ] {
             assert_eq!(Link::parse(&link.url()).as_ref(), Some(&link));
+            assert_eq!(Link::parse(&link.app_url()).as_ref(), Some(&link));
             let secret = link.url().split_off(SITE.len() + 1);
             assert_eq!(Link::parse(&secret).as_ref(), Some(&link));
         }

@@ -22,7 +22,7 @@ pub fn Create() -> Element {
             section { class: "hero",
                 h1 { "New share" }
                 p { class: "lead", "Photos, videos, documents. Choose as many as you like." }
-                button { class: "primary big", onclick: move |_| platform::pick(), "Choose files" }
+                Pick {}
             }
         };
     }
@@ -85,11 +85,37 @@ pub fn Create() -> Element {
                 h2 { "{count}" }
                 p { class: "muted", "{total}" }
             }
-            button { class: "secondary", onclick: move |_| platform::pick(), "Add more" }
+            Pick { more: true }
         }
         Files { files: draft.files.clone(), on_remove: platform::remove }
         div { class: "dock",
             button { class: "primary big", onclick: move |_| ui.replace(Page::Share(platform::start())), "Create link" }
+        }
+    }
+}
+
+/// Asks for files. A phone keeps photos and videos apart from everything else.
+#[component]
+fn Pick(#[props(default)] more: bool) -> Element {
+    let (first, second) = if more {
+        ("secondary", "secondary")
+    } else {
+        ("primary big", "secondary big")
+    };
+    if !platform::has_gallery() {
+        return rsx! {
+            button { class: first, onclick: move |_| platform::pick(),
+                if more { "Add more" } else { "Choose files" }
+            }
+        };
+    }
+    rsx! {
+        div { class: "row",
+            button { class: first, onclick: move |_| platform::pick_media(),
+                Icon { symbol: Symbol::Picture }
+                "Gallery"
+            }
+            button { class: second, onclick: move |_| platform::pick(), "Files" }
         }
     }
 }

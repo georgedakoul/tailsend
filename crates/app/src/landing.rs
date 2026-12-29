@@ -3,6 +3,7 @@
 use crate::platform;
 use crate::widgets::{Icon, Symbol};
 use dioxus::prelude::*;
+use tailsend_core::Link;
 
 static SHOWCASE: Asset = asset!("/assets/showcase.jpg");
 
@@ -86,6 +87,40 @@ pub fn Landing() -> Element {
             }
             p { class: "muted",
                 "On an iPhone or iPad open this page in Safari, tap Share, then Add to Home Screen."
+            }
+        }
+    }
+}
+
+/// Offers to continue in the installed app, on a page that was opened from a link.
+#[component]
+pub fn OpenInApp(link: Link) -> Element {
+    let mut asked = use_signal(|| false);
+    if !platform::may_have_app() {
+        return rsx! {};
+    }
+    rsx! {
+        aside { class: "in-app",
+            span {
+                b { if asked() { "Nothing opened?" } else { "Have the TailSend app?" } }
+                span { class: "muted",
+                    if asked() { "The app may not be on this device. You can go on here, or get it." } else { "Continue there with the same link." }
+                }
+            }
+            if asked() {
+                a { class: "button", href: "/", target: "_blank", "Get the app" }
+            }
+            button {
+                class: if asked() { "secondary" } else { "primary" },
+                onclick: move |_| {
+                    platform::open_in_app(&link);
+                    spawn(async move {
+                        // Time for the question of the browser, and for the app to come forward.
+                        platform::sleep(std::time::Duration::from_secs(3)).await;
+                        asked.set(true);
+                    });
+                },
+                if asked() { "Try again" } else { "Open in the app" }
             }
         }
     }

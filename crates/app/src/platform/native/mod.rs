@@ -319,7 +319,6 @@ pub fn take_opened() -> Option<Link> {
     data().opened.take()
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 /// Called when something outside opens the app with a link.
 fn open_link(url: &str) {
     if let Some(link) = Link::parse(url) {
