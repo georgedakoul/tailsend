@@ -22,7 +22,8 @@ to a server: they travel end-to-end encrypted from your device to theirs, over
 | iPhone and iPad | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) in Safari, then Share, then Add to Home Screen | Send while the screen is on. Receive. |
 | Any computer | [tailsend.koulouris.dev](https://tailsend.koulouris.dev) | Send while the tab is open. Receive. |
 
-**To send:** press New share and choose files. Give the folder a name and a picture if you like, and
+**To send:** press New share and choose files. On a phone, Gallery shows your photos and videos and Files shows
+everything else. Android removes the location from photos picked in Gallery, and Files sends them untouched. Give the folder a name and a picture if you like, and
 choose how long it stays open: 1, 3, 7 or 30 days, or until you stop it. Press Create link, then send
 the link or show the QR code. You can have several shares open at once and stop each one at any time.
 
@@ -35,7 +36,8 @@ see their answer on the share. Accepted folders appear under Shared with you.
 **Your profile** is a name and a photo that people see on your shares. It starts with an invented name
 and is kept only on your device.
 
-**To receive:** open the link. With the Android app installed it opens there. Tap a photo to see it in full, tick the files you want, or save
+**To receive:** open the link or scan the QR code. With the Android app installed it opens there. On a computer it
+opens in the browser, where **Open in the app** continues in the installed app. Tap a photo to see it in full, tick the files you want, or save
 everything.
 
 Where saved files go depends on what the browser allows:

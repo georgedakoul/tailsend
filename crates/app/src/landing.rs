@@ -111,7 +111,7 @@ pub fn OpenInApp(link: Link) -> Element {
                 a { class: "button", href: "/", target: "_blank", "Get the app" }
             }
             button {
-                class: if asked() { "secondary" } else { "primary" },
+                class: "secondary",
                 onclick: move |_| {
                     platform::open_in_app(&link);
                     spawn(async move {

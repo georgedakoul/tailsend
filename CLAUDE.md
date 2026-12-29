@@ -5,7 +5,7 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 19, 7 and 3 passed.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 19, 8 and 3 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.
@@ -33,6 +33,10 @@ design, `docs/adr/` the decisions.
 - `dx`, the `dioxus` crate and `wasm-bindgen` need matching versions: 0.7.10, 0.7.10, `Cargo.lock`.
 - Closing the Android window ends the process, which the window library does. The service then starts
   a new one, and `platform/native/saved.rs` brings the shares back with the same link.
+- `tailsend://` links are registered in a different place on each system: `AndroidManifest.xml`, `complete_dmg`
+  in `scripts/build-desktop.sh`, `icons/tailsend.desktop` for the .deb, and `register_links` in
+  `native/desktop.rs` for Windows and AppImages. The `[deep_links]` part of `Dioxus.toml` did not reach the Mac app.
+- Android opens `https` links in the app only when it is signed with the release key, which `assetlinks.json` names.
 - Text fields use `initial_value`. A controlled `value` loses letters under fast typing on Android.
 - The wire format has users in the field: new parts of `Folder` need `#[serde(default)]`.
 - Do not open extra connections to beat the shared relays' rate limit. They are a free public service.
