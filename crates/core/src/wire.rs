@@ -189,20 +189,20 @@ impl<C: Conn> Client<C> {
     }
 }
 
-struct Wire<C> {
+pub(crate) struct Wire<C> {
     conn: C,
     buffer: Vec<u8>,
 }
 
 impl<C: Conn> Wire<C> {
-    fn new(conn: C) -> Self {
+    pub(crate) fn new(conn: C) -> Self {
         Self {
             conn,
             buffer: Vec::new(),
         }
     }
 
-    async fn send(&mut self, message: &impl Serialize) -> Result<()> {
+    pub(crate) async fn send(&mut self, message: &impl Serialize) -> Result<()> {
         let body = serde_json::to_vec(message)?;
         let mut frame = (body.len() as u32).to_be_bytes().to_vec();
         frame.extend(body);
@@ -210,7 +210,7 @@ impl<C: Conn> Wire<C> {
     }
 
     /// `None` when the other side finished cleanly between messages.
-    async fn receive<T: DeserializeOwned>(&mut self, max: usize) -> Result<Option<T>> {
+    pub(crate) async fn receive<T: DeserializeOwned>(&mut self, max: usize) -> Result<Option<T>> {
         if self.buffer.is_empty() {
             match self.conn.read().await? {
                 Some(data) => self.buffer = data,
@@ -239,7 +239,7 @@ impl<C: Conn> Wire<C> {
     }
 }
 
-fn invalid(message: &'static str) -> Error {
+pub(crate) fn invalid(message: &'static str) -> Error {
     Error::new(ErrorKind::InvalidData, message)
 }
 

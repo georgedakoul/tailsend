@@ -5,13 +5,18 @@
 #![allow(async_fn_in_trait)]
 
 pub mod bridge;
+mod fetch;
+pub mod friends;
 mod link;
 mod names;
 mod wire;
 
+pub use fetch::{Road, Sink, Unfinished, fetch};
 pub use link::{Code, Link, Locker, SITE, owner_token, random};
 pub use names::{display_name, numbered, picture_url, safe_name, unique_names};
 pub use wire::{Client, Conn, Entry, Folder, Person, Reply, Request, Source, serve};
 
 /// The Tailcat port a share listens on.
 pub const PORT: u16 = 1;
+/// The Tailcat port on which a person hears from friends.
+pub const FRIENDS_PORT: u16 = 2;

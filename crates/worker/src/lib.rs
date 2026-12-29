@@ -2,6 +2,7 @@
 //! background tab's main thread, which would stall a share the moment its tab is hidden.
 #![cfg(target_arch = "wasm32")]
 
+mod friends;
 mod guest;
 mod host;
 mod js;
@@ -36,6 +37,7 @@ fn post(message: &FromWorker, beside: Option<&JsValue>) {
 pub fn run() {
     let mut hosts = HashMap::new();
     let mut guest = None;
+    let mut friends = None;
     let receive = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
         let parts: Array = event.data().unchecked_into();
         let json = parts.shift().as_string().unwrap_or_default();
@@ -50,6 +52,22 @@ pub fn run() {
                 hosts.remove(&id);
             }
             ToWorker::Open(link) => guest = Some(guest::Guest::open(link)),
+            ToWorker::Leave => drop(guest.take()),
+            ToWorker::Meet(book) => {
+                if friends.is_none() {
+                    friends = Some(friends::Friends::start(book));
+                }
+            }
+            ToWorker::Change(change) => {
+                if let Some(friends) = &friends {
+                    friends.change(change);
+                }
+            }
+            ToWorker::Look(code) => {
+                if let Some(friends) = &friends {
+                    friends.look(code);
+                }
+            }
             other => {
                 if let Some(guest) = &guest {
                     guest.handle(other, parts.iter().next());

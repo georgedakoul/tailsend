@@ -17,6 +17,8 @@ pub enum Link {
     Address(String),
     /// A short code that finds and decrypts the address.
     Code(Code),
+    /// The code of a person rather than a share.
+    Person(Code),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +28,9 @@ impl Link {
     /// Accepts a whole link, a bare fragment or its content.
     pub fn parse(link: &str) -> Option<Self> {
         let secret = link.rsplit('#').next()?.trim();
+        if let Some(person) = secret.strip_prefix('@') {
+            return Code::parse(person).map(Self::Person);
+        }
         if let Some(code) = Code::parse(secret) {
             return Some(Self::Code(code));
         }
@@ -35,6 +40,7 @@ impl Link {
     pub fn url(&self) -> String {
         match self {
             Self::Address(secret) | Self::Code(Code(secret)) => format!("{SITE}/#{secret}"),
+            Self::Person(Code(secret)) => format!("{SITE}/#@{secret}"),
         }
     }
 }
@@ -140,7 +146,11 @@ mod tests {
 
     #[test]
     fn links_round_trip_and_junk_is_refused() {
-        for link in [Link::Address(address()), Link::Code(Code::random())] {
+        for link in [
+            Link::Address(address()),
+            Link::Code(Code::random()),
+            Link::Person(Code::random()),
+        ] {
             assert_eq!(Link::parse(&link.url()).as_ref(), Some(&link));
             let secret = link.url().split_off(SITE.len() + 1);
             assert_eq!(Link::parse(&secret).as_ref(), Some(&link));
@@ -152,6 +162,8 @@ mod tests {
             "https://tailsend.koulouris.dev/",
             "#0OIl567890",
             "#short",
+            "#@",
+            "#@short",
         ] {
             assert_eq!(Link::parse(junk), None, "{junk}");
         }

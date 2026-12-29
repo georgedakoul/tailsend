@@ -10,12 +10,9 @@ use std::cell::{Cell, RefCell};
 use std::io::{Error, ErrorKind, Result};
 use std::rc::Rc;
 use tailsend_core::bridge::{FromWorker, ToWorker};
-use tailsend_core::{Client, Entry, Link};
+use tailsend_core::{Client, Entry, Link, PORT, Road, Unfinished, fetch};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
-
-const ATTEMPTS: u32 = 5;
-const REPORT_EVERY_MS: f64 = 150.0;
 
 struct Visit {
     finder: Finder,
@@ -67,14 +64,9 @@ impl Guest {
     }
 }
 
-async fn connect(visit: &Visit) -> Result<Client<TailcatConn>> {
-    let address = visit.finder.address().await?;
-    TailcatConn::dial(&address).await.map(Client::new)
-}
-
 async fn browsing(visit: Rc<Visit>, mut requests: UnboundedReceiver<ToWorker>) {
     let first = async || {
-        let mut client = connect(&visit).await?;
+        let mut client = Client::new(visit.dial().await?);
         let folder = client.list().await?;
         Ok::<_, Error>((client, folder))
     };
@@ -114,7 +106,7 @@ async fn browse(
     request: &ToWorker,
 ) -> Result<Option<JsValue>> {
     if slot.is_none() {
-        let mut client = connect(visit).await?;
+        let mut client = Client::new(visit.dial().await?);
         // Listing is what makes the host count this connection as a guest.
         client.list().await?;
         *slot = Some(client);
@@ -172,93 +164,40 @@ async fn save_one(
     client: &mut Option<Client<TailcatConn>>,
 ) -> Result<Option<web_sys::File>> {
     let mut sink = Sink::open(folder, id, entry).await?;
-    let mut transfer = Transfer {
-        visit,
-        current,
-        id,
-        size: entry.size,
-        bytes: 0,
-        reported: 0.0,
+    let report = |bytes| {
+        post(&FromWorker::Progress { id, bytes }, None);
+        visit.save.get() == current
     };
-    let mut attempts = 0;
-    while transfer.bytes < entry.size {
-        let before = transfer.bytes;
-        match transfer.advance(client, &mut sink).await {
-            Ok(()) => (),
-            Err(Stop::Retry) if visit.save.get() == current => {
-                *client = None;
-                attempts = if transfer.bytes > before {
-                    1
-                } else {
-                    attempts + 1
-                };
-                if attempts > ATTEMPTS {
-                    sink.discard().await;
-                    return Err(Error::new(ErrorKind::TimedOut, "the sender went offline"));
-                }
-                TimeoutFuture::new(1000 * attempts).await;
-            }
-            Err(stop) => {
-                *client = None;
-                sink.discard().await;
-                return Err(match stop {
-                    Stop::Failed(error) => error,
-                    Stop::Retry => ErrorKind::Interrupted.into(),
-                });
-            }
+    match fetch(visit, client, (id, entry.size), &mut sink, report).await {
+        Ok(()) => sink.finish(entry).await,
+        Err(stop) => {
+            sink.discard().await;
+            Err(match stop {
+                Unfinished::Failed(error) => error,
+                Unfinished::Cancelled => ErrorKind::Interrupted.into(),
+            })
         }
     }
-    sink.finish(entry).await
 }
 
-enum Stop {
-    /// The connection broke. The bytes already written stay valid.
-    Retry,
-    Failed(Error),
+impl Road for Visit {
+    type Conn = TailcatConn;
+
+    async fn dial(&self) -> Result<TailcatConn> {
+        TailcatConn::dial(&self.finder.address().await?, PORT).await
+    }
+
+    async fn pause(&self, ms: u32) {
+        TimeoutFuture::new(ms).await;
+    }
+
+    fn now_ms(&self) -> u64 {
+        js_sys::Date::now() as u64
+    }
 }
 
-struct Transfer<'a> {
-    visit: &'a Visit,
-    current: u32,
-    id: usize,
-    size: u64,
-    bytes: u64,
-    reported: f64,
-}
-
-impl Transfer<'_> {
-    /// Receives from where the file stands to its end.
-    async fn advance(
-        &mut self,
-        slot: &mut Option<Client<TailcatConn>>,
-        sink: &mut Sink,
-    ) -> std::result::Result<(), Stop> {
-        if slot.is_none() {
-            let client = connect(self.visit).await;
-            *slot = Some(client.map_err(|_| Stop::Retry)?);
-        }
-        let client = slot.as_mut().expect("connected above");
-        let left = match client.file(self.id, self.bytes).await {
-            Ok(left) => left,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Err(Stop::Failed(error)),
-            Err(_) => return Err(Stop::Retry),
-        };
-        if left != self.size - self.bytes {
-            return Err(Stop::Failed(Error::other("the sender changed this file")));
-        }
-        while let Some(data) = client.next().await.map_err(|_| Stop::Retry)? {
-            if self.visit.save.get() != self.current {
-                return Err(Stop::Failed(ErrorKind::Interrupted.into()));
-            }
-            sink.write(&data).await.map_err(Stop::Failed)?;
-            self.bytes += data.len() as u64;
-            let now = js_sys::Date::now();
-            if now - self.reported > REPORT_EVERY_MS || self.bytes == self.size {
-                self.reported = now;
-                let (id, bytes) = (self.id, self.bytes);
-                post(&FromWorker::Progress { id, bytes }, None);
-            }
-        }
-        Ok(())
+impl tailsend_core::Sink for Sink {
+    async fn write(&mut self, data: &[u8]) -> Result<()> {
+        self.write(data).await
     }
 }

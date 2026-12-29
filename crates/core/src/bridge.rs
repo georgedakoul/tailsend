@@ -2,6 +2,7 @@
 //! folder handles, blobs) travel beside the message, in the order the variant documents.
 
 use crate::Folder;
+use crate::friends::{Book, Card, Change};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,6 +21,13 @@ pub enum ToWorker {
     /// Beside it: the destination folder handle, if the browser has one.
     Save(Vec<usize>),
     CancelSave,
+    /// The recipient closed the folder.
+    Leave,
+    /// Starts talking with friends.
+    Meet(Book),
+    Change(Change),
+    /// Asks who is behind a code.
+    Look(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +65,14 @@ pub enum FromWorker {
     },
     /// No more files of the last `Save` will follow.
     SaveEnded,
+    /// The book after every change, to store and show.
+    Book(Book),
+    /// Another tab already talks with friends, and two with one identity would confuse them.
+    BookBusy,
+    Looked {
+        code: String,
+        card: Option<Card>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

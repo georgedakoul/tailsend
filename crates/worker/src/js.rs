@@ -16,6 +16,9 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = tailcatDial)]
     async fn tailcat_dial(options: &Object) -> std::result::Result<JsValue, JsValue>;
 
+    #[wasm_bindgen(js_name = claimFriends)]
+    pub async fn claim_friends() -> JsValue;
+
     pub type RawConn;
     #[wasm_bindgen(method, catch)]
     async fn read(this: &RawConn) -> std::result::Result<JsValue, JsValue>;
@@ -23,6 +26,8 @@ extern "C" {
     async fn write(this: &RawConn, data: Uint8Array) -> std::result::Result<JsValue, JsValue>;
     #[wasm_bindgen(method)]
     fn close(this: &RawConn);
+    #[wasm_bindgen(method, getter)]
+    pub fn port(this: &RawConn) -> u16;
 
     pub type Directory;
     #[wasm_bindgen(method, catch, js_name = getDirectoryHandle)]
@@ -96,11 +101,11 @@ pub fn error(value: JsValue) -> Error {
 pub struct TailcatConn(pub RawConn);
 
 impl TailcatConn {
-    pub async fn dial(address: &str) -> Result<Self> {
+    pub async fn dial(address: &str, port: u16) -> Result<Self> {
         let options = options([
             ("addr", address.into()),
             ("derpMapURL", RELAY_MAP.into()),
-            ("port", tailsend_core::PORT.into()),
+            ("port", port.into()),
         ]);
         // Upstream waits a full minute for a host that is gone, which is too long to stare at.
         let dial = std::pin::pin!(tailcat_dial(&options));

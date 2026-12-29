@@ -8,14 +8,14 @@ use std::cell::{Cell, RefCell};
 use std::io::{Error, Result};
 use std::rc::Rc;
 use tailsend_core::bridge::{FromWorker, Traffic};
-use tailsend_core::{Folder, Link, Source, serve};
+use tailsend_core::{Folder, Link, PORT, Source, serve};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Blob, File, ImageBitmap, OffscreenCanvas, OffscreenCanvasRenderingContext2d};
 
 const THUMB_SIDE: f64 = 480.0;
 
-const RENEW_LINK_MS: f64 = 12.0 * 3_600_000.0;
+pub const RENEW_LINK_MS: f64 = 12.0 * 3_600_000.0;
 
 struct Share {
     id: u64,
@@ -86,30 +86,53 @@ fn close(share: &Share) {
 }
 
 async fn open(share: &Rc<Share>) -> Result<String> {
-    let map = nearest_relay().await?;
     let guests = share.clone();
-    let on_connection = Closure::<dyn Fn(RawConn)>::new(move |conn: RawConn| {
+    let (listener, address, _) = listen("", move |port, conn| {
+        if port != PORT {
+            return;
+        }
         let visit = Visit {
             share: guests.clone(),
             listed: Cell::new(false),
         };
         spawn_local(async move {
             // An error here only means this guest left.
-            let _ = serve(TailcatConn(conn), &visit).await;
+            let _ = serve(conn, &visit).await;
         });
+    })
+    .await?;
+    share.listener.replace(Some(listener));
+    Ok(address)
+}
+
+/// Opens a Tailcat address, a new one unless `identity` brings its key. Returns the listener, the
+/// address and the key.
+pub async fn listen(
+    identity: &str,
+    on_connection: impl Fn(u16, TailcatConn) + 'static,
+) -> Result<(JsValue, String, String)> {
+    // A known key stays at the relay it began with, so it needs the whole map.
+    let map = match identity {
+        "" => nearest_relay().await?,
+        _ => js::RELAY_MAP.to_owned(),
+    };
+    let on_connection = Closure::<dyn Fn(RawConn)>::new(move |conn: RawConn| {
+        on_connection(conn.port(), TailcatConn(conn));
     });
     let listener = js::tailcat_listen(&js::options([
         ("derpMapURL", map.into()),
+        ("privateKey", identity.into()),
         ("onConnection", on_connection.into_js_value()),
     ]))
     .await
     .map_err(js::error)?;
-    let address = Reflect::get(&listener, &"addr".into())
-        .ok()
-        .and_then(|address| address.as_string())
-        .ok_or_else(|| Error::other("no address"))?;
-    share.listener.replace(Some(listener));
-    Ok(address)
+    let text = |name: &str| {
+        let value = Reflect::get(&listener, &name.into()).ok();
+        let value = value.and_then(|value| value.as_string());
+        value.ok_or_else(|| Error::other(format!("no {name}")))
+    };
+    let (address, key) = (text("addr")?, text("privateKeyJSON")?);
+    Ok((listener, address, key))
 }
 
 /// Upstream takes the first relay of the map it is given, so it is given only the fastest one.

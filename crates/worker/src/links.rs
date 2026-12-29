@@ -17,10 +17,13 @@ pub struct ShortLink {
 
 impl ShortLink {
     pub fn new() -> Self {
-        let code = Code::random();
+        Self::existing(Code::random(), owner_token())
+    }
+
+    pub fn existing(code: Code, owner: String) -> Self {
         Self {
             locker: code.locker(),
-            owner: owner_token(),
+            owner,
             code,
         }
     }
@@ -69,7 +72,7 @@ impl Finder {
     pub fn new(link: &Link) -> Self {
         match link {
             Link::Address(address) => Self::Address(address.clone()),
-            Link::Code(code) => Self::Code(code.locker()),
+            Link::Code(code) | Link::Person(code) => Self::Code(code.locker()),
         }
     }
 
