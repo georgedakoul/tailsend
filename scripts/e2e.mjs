@@ -370,7 +370,7 @@ async function iphone() {
   await sender.goto(origin);
   await sender.getByRole("button", { name: "Next" }).click();
   await sender.getByRole("button", { name: "Next" }).click();
-  await sender.getByText("Add to Home Screen").waitFor();
+  await sender.locator(".tip").waitFor();
   await shot(sender, "iphone-intro");
   await sender.getByRole("button", { name: "Skip" }).click();
   await sender.getByRole("button", { name: "New share" }).click();
