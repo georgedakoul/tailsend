@@ -72,7 +72,10 @@ class MainActivity : WryActivity() {
             if (answers.values.all { it }) Nearby.start(this)
             else Bridge.signalTrouble("TailSend may not use Bluetooth. You can allow it in the phone's settings.")
         }
-    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // The open share said so before it was allowed to.
+        Bridge.refresh()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Bridge.activity = this
