@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - { name: windows, runs-on: windows-latest, dx: x86_64-pc-windows-msvc, n: 1 }
-          - { name: mac-apple-silicon, runs-on: macos-latest, dx: aarch64-apple-darwin, n: 2 }
+          - { name: mac-apple-silicon, runs-on: macos-15, dx: aarch64-apple-darwin, n: 2 }
           - { name: mac-intel, runs-on: macos-15-intel, dx: x86_64-apple-darwin, n: 3 }
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 60
