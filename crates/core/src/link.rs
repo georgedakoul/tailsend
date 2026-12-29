@@ -156,6 +156,12 @@ mod tests {
     }
 
     #[test]
+    fn a_record_stays_where_the_script_that_blocks_links_looks() {
+        let code = Code::parse("k7Fq2xP9mR").unwrap();
+        assert_eq!(code.locker().id, "fdc3d984a5487bb718f90e69af74e870");
+    }
+
+    #[test]
     fn links_round_trip_and_junk_is_refused() {
         for link in [
             Link::Address(address()),
