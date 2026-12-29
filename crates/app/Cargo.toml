@@ -28,12 +28,17 @@ base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde.workspace = true
 tailcat = { path = "../../vendor/tailcat-rs" }
-tokio = { version = "1", features = ["rt-multi-thread", "io-util", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "sync", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+# btleplug hears Bluetooth signals and ble-peripheral-rust sends them. Neither does both.
+ble-peripheral-rust = "0.2"
+btleplug = "0.13"
+futures-util = { version = "0.3", default-features = false }
+uuid = "1"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 dirs = "6"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }

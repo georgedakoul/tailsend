@@ -1,14 +1,20 @@
 //! The calls between Rust and Android. The other side is `Bridge` in `MainActivity.kt`.
 
-use super::{DEPTH, Offered, Slot, add, data, go_back, picture_of, restore, set_picture, stop};
+use super::nearby::{noticed, signal_trouble};
+use super::{
+    DEPTH, Offered, Slot, add, data, friends, go_back, open_link, picture_of, restore,
+    set_picture, stop,
+};
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use std::fs::File;
 use std::os::fd::FromRawFd;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::io::{Error, Result};
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::Ordering;
+use tokio::sync::oneshot;
 
 pub const KEEP_OPEN: &str = "Links work until you stop them or their time is up. You can lock the phone, close TailSend, even restart.";
 
@@ -92,6 +98,71 @@ pub(super) fn keep_running() {
 /// Corrects the notification, or ends the service after the last share.
 pub(super) fn shares_changed() {
     call("refresh", None);
+}
+
+/// Shows a message outside the app.
+pub(super) fn notify(text: &str) {
+    call("notify", Some(text));
+}
+
+/// Creates a file under a free name. Returns it with its place, for [`keep`] or [`discard`].
+pub(super) fn create(folder: Option<&str>, name: &str, mime: &str) -> Result<(File, String)> {
+    let created = with_bridge(|env, class| {
+        let arguments = [folder.unwrap_or_default(), name, mime];
+        let [folder, name, mime] = [0, 1, 2].map(|n| env.new_string(arguments[n]));
+        let (folder, name, mime) = (folder?, name?, mime?);
+        let arguments = [
+            JValue::from(&folder),
+            JValue::from(&name),
+            JValue::from(&mime),
+        ];
+        let kind = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
+        let created = env.call_static_method(class, "create", kind, &arguments)?;
+        let created = JString::from(created.l()?);
+        env.get_string(&created).map(String::from)
+    });
+    // "descriptor place", or a message that starts with a dash.
+    let created = created.and_then(|created| created.ok()).unwrap_or_default();
+    match created.split_once(' ') {
+        Some((descriptor, place)) if descriptor != "-" => {
+            let descriptor = descriptor.parse().map_err(Error::other)?;
+            // SAFETY: Kotlin detached this descriptor, so nothing else owns or closes it.
+            Ok((unsafe { File::from_raw_fd(descriptor) }, place.to_owned()))
+        }
+        Some((_, reason)) => Err(Error::other(reason.to_owned())),
+        None => Err(Error::other("the file could not be created")),
+    }
+}
+
+pub(super) fn keep(place: &str) {
+    call("keep", Some(place));
+}
+
+pub(super) fn discard(place: &str) {
+    call("discard", Some(place));
+}
+
+static FOLDER: Mutex<Option<oneshot::Sender<String>>> = Mutex::new(None);
+
+/// Asks for a folder to save in. `None` when the person changed their mind.
+pub async fn pick_folder() -> Option<super::Destination> {
+    let (answer, folder) = oneshot::channel();
+    *FOLDER.lock().ok()? = Some(answer);
+    call("pickFolder", None);
+    let folder = folder.await.ok()?;
+    (!folder.is_empty()).then_some(Some(folder))
+}
+
+pub(super) fn stop_signal() {
+    call("stopSignal", None);
+}
+
+/// Sends a service number over Bluetooth and listens for those of others.
+pub(super) async fn start_signal(service: [u8; 16]) -> std::result::Result<(), String> {
+    let number: String = service.iter().map(|byte| format!("{byte:02x}")).collect();
+    // Android first asks the person, and reports trouble through `signalTrouble`.
+    call("startSignal", Some(&number));
+    Ok(())
 }
 
 pub fn pick() {
@@ -215,4 +286,53 @@ extern "system" fn Java_dev_dioxus_main_Bridge_back(_: JNIEnv, _: JObject) -> jn
         go_back();
     }
     inside.into()
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_visible(
+    _: JNIEnv,
+    _: JObject,
+    visible: jni::sys::jboolean,
+) {
+    friends::set_visible(visible != 0);
+}
+
+/// A TailSend link was opened anywhere on the phone.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_opened(mut env: JNIEnv, _: JObject, url: JString) {
+    if let Ok(url) = env.get_string(&url) {
+        open_link(&String::from(url));
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_folderPicked(
+    mut env: JNIEnv,
+    _: JObject,
+    folder: JString,
+) {
+    let folder = env.get_string(&folder).map(String::from);
+    if let Ok(mut answer) = FOLDER.lock()
+        && let Some(answer) = answer.take()
+    {
+        let _ = answer.send(folder.unwrap_or_default());
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_noticed(env: JNIEnv, _: JObject, number: JByteArray) {
+    if let Some(Ok(number)) = bytes(&env, &number).map(<[u8; 16]>::try_from) {
+        noticed(number);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_signalTrouble(
+    mut env: JNIEnv,
+    _: JObject,
+    reason: JString,
+) {
+    if let Ok(reason) = env.get_string(&reason) {
+        signal_trouble(&String::from(reason));
+    }
 }

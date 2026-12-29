@@ -12,6 +12,7 @@ pub use web::*;
 
 use std::sync::Arc;
 use tailsend_core::bridge::Traffic;
+use tailsend_core::friends::{Book, Card, Offer};
 use tailsend_core::{Entry, Folder, Person, random, unique_names};
 
 /// A small JPEG as a `data:` address, which both a page and another device can show.
@@ -35,6 +36,8 @@ pub struct Draft {
     /// How long it stays open. `None` is until it is stopped.
     pub days: Option<u64>,
     pub files: Vec<Picked>,
+    /// The friends to tell, by code.
+    pub friends: Vec<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -69,6 +72,35 @@ pub struct State {
     /// Newest first.
     pub shares: Vec<Share>,
     pub profile: Profile,
+    pub book: Book,
+    /// Another tab of the browser already talks with friends.
+    pub book_busy: bool,
+    /// The answer to the last question who is behind a code.
+    pub looked: Option<(String, Option<Card>)>,
+    pub nearby: Nearby,
+}
+
+/// Finding people over Bluetooth.
+#[derive(Clone, Default, PartialEq)]
+pub struct Nearby {
+    pub on: bool,
+    pub found: Vec<Card>,
+    /// Why it does not work.
+    pub trouble: Option<String>,
+}
+
+/// What an opened folder does, for the page that shows it.
+#[derive(Debug)]
+pub enum Heard {
+    Folder(Folder),
+    Unreachable,
+    /// A preview, as an address the page can show.
+    Thumb(usize, String),
+    Picture(usize, String),
+    Progress { id: usize, bytes: u64 },
+    Saved(usize),
+    SaveFailed { id: usize, reason: String },
+    SaveEnded,
 }
 
 /// Which picture is being picked.
@@ -127,20 +159,30 @@ impl Draft {
 impl Share {
     /// What a recipient is told about it.
     fn folder(&self, profile: &Profile) -> Folder {
-        let base64 = |picture: &Option<Picture>| {
-            let picture = picture.as_ref()?.strip_prefix(PICTURE)?;
-            Some(picture.to_owned())
-        };
         Folder {
             files: self.files.iter().map(|file| file.entry.clone()).collect(),
             name: self.name.clone(),
             cover: base64(&self.cover),
-            sender: Some(Person {
-                name: profile.name.clone(),
-                photo: base64(&profile.photo),
-            }),
+            sender: Some(profile.person()),
             ends: self.ends,
         }
+    }
+
+    /// What a friend is told about it, once it has a link.
+    fn offer(&self) -> Option<Offer> {
+        let Hosting::Open(link) = &self.hosting else {
+            return None;
+        };
+        let first = self.files.iter().find_map(|file| file.preview.clone());
+        Some(Offer {
+            id: self.id,
+            name: self.name.clone(),
+            cover: base64(&self.cover).or_else(|| base64(&first)),
+            count: self.files.len(),
+            size: self.size(),
+            ends: self.ends,
+            link: link.clone(),
+        })
     }
 
     pub fn size(&self) -> u64 {
@@ -148,7 +190,19 @@ impl Share {
     }
 }
 
+fn base64(picture: &Option<Picture>) -> Option<String> {
+    let picture = picture.as_ref()?.strip_prefix(PICTURE)?;
+    Some(picture.to_owned())
+}
+
 impl Profile {
+    fn person(&self) -> Person {
+        Person {
+            name: self.name.clone(),
+            photo: base64(&self.photo),
+        }
+    }
+
     /// A made-up name, because a real one would be shown to people before its owner chose to.
     fn invent() -> Self {
         const FIRST: [&str; 12] = [

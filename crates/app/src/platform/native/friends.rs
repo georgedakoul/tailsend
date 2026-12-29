@@ -1,0 +1,198 @@
+//! Talks with friends while the app runs.
+
+use super::road::{self, Stream, publish};
+use super::{RUNTIME, change, data, saved, system};
+use std::collections::BTreeSet;
+use std::io::{Error, Result};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tailcat::PrivateKey;
+use tailsend_core::friends::{self, Bond, Book, Change, Circle};
+use tailsend_core::{Code, FRIENDS_PORT, Link, random};
+use tokio::sync::Notify;
+
+const VISIT_EVERY: Duration = Duration::from_secs(60);
+const RENEW_LINK: Duration = Duration::from_secs(12 * 3600);
+
+static STARTED: AtomicBool = AtomicBool::new(false);
+/// Whether the person can see the app. Nobody is visited for a screen that is off.
+static VISIBLE: AtomicBool = AtomicBool::new(true);
+static WAKE: Notify = Notify::const_new();
+static ADDRESS: Mutex<Option<String>> = Mutex::new(None);
+
+struct Here;
+
+impl Circle for Here {
+    type Conn = Stream;
+
+    async fn reach(&self, code: &str) -> Result<Stream> {
+        let code = Code::parse(code).ok_or_else(|| Error::other("not a code"))?;
+        road::dial(&Link::Person(code), FRIENDS_PORT).await
+    }
+
+    fn with<T>(&self, action: impl FnOnce(&mut Book) -> T) -> T {
+        let mut data = data();
+        let before = data.state.book.clone();
+        let result = action(&mut data.state.book);
+        let after = data.state.book.clone();
+        if after != before {
+            data.state.revision += 1;
+            drop(data);
+            saved::write_book(&after);
+            announce(&before, &after);
+        }
+        result
+    }
+}
+
+/// Tells someone who is not looking at the app that a friend wants something.
+fn announce(before: &Book, after: &Book) {
+    if VISIBLE.load(Ordering::Relaxed) {
+        return;
+    }
+    let waiting = |book: &Book| {
+        let mut all = BTreeSet::new();
+        for friend in &book.friends {
+            if friend.bond == Bond::Asking {
+                all.insert((friend.code.clone(), 0, friend.person.name.clone()));
+            }
+            let open = friend.offers.iter().filter(|offer| offer.answer.is_none());
+            all.extend(open.map(|o| (friend.code.clone(), o.offer.id, friend.person.name.clone())));
+        }
+        all
+    };
+    for (_, id, name) in waiting(after).difference(&waiting(before)) {
+        system::notify(&match id {
+            0 => format!("{name} wants to be your friend"),
+            _ => format!("{name} wants to share files with you"),
+        });
+    }
+}
+
+/// Continues with the friends of an earlier run.
+pub fn restore() {
+    let book = saved::read_book();
+    let used = !book.code.is_empty();
+    change(|data| {
+        let open: BTreeSet<u64> = data.state.shares.iter().map(|share| share.id).collect();
+        data.state.book = book;
+        data.state.book.me = data.state.profile.person();
+        data.state.book.mine.retain(|id, _| open.contains(id));
+    });
+    if used {
+        meet();
+    }
+}
+
+/// Starts talking with friends, and gives the person a code the first time.
+pub fn meet() {
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    Here.with(|book| {
+        book.open();
+        if book.identity.is_empty() {
+            let keys = [PrivateKey::new().0, random()].concat();
+            book.identity = keys.iter().map(|byte| format!("{byte:02x}")).collect();
+        }
+    });
+    RUNTIME.spawn(run());
+}
+
+pub fn set_visible(visible: bool) {
+    let before = VISIBLE.swap(visible, Ordering::Relaxed);
+    if visible && !before {
+        WAKE.notify_one();
+    }
+}
+
+pub fn change_book(change: Change) {
+    let codes = Here.with(|book| book.apply(change));
+    visit(codes, true);
+}
+
+/// Tells the invited friends about a share that now has a link.
+pub fn offer(id: u64) {
+    let offer = {
+        let data = data();
+        let share = data.state.shares.iter().find(|share| share.id == id);
+        share.and_then(super::Share::offer)
+    };
+    if let Some(offer) = offer {
+        change_book(Change::Offer(offer));
+    }
+}
+
+/// Asks who is behind a code. The answer appears in the state.
+pub fn look(code: String) {
+    change(|data| data.state.looked = None);
+    RUNTIME.spawn(async move {
+        let card = friends::look(&Here, &code).await.ok();
+        change(|data| data.state.looked = Some((code, card)));
+    });
+}
+
+pub async fn card(code: &Code) -> Option<friends::Card> {
+    friends::look(&Here, code.as_str()).await.ok()
+}
+
+/// My own address, once I can be reached.
+pub fn address() -> Option<String> {
+    ADDRESS.lock().ok()?.clone()
+}
+
+fn visit(codes: Vec<String>, news: bool) {
+    for code in codes {
+        // A friend who is away hears of it on the next visit.
+        RUNTIME.spawn(async move { drop(friends::sync(&Here, &code, news).await) });
+    }
+}
+
+async fn run() {
+    let (key, preshared_key) = keys(&data().state.book.identity);
+    let server = loop {
+        let welcome = async |stream| {
+            if let Ok(news) = friends::welcome(&Here, stream).await {
+                visit(news, false);
+            }
+        };
+        match road::listen(key, preshared_key, FRIENDS_PORT, move |s| welcome(s)).await {
+            Ok(server) => break server,
+            Err(_) => tokio::time::sleep(Duration::from_secs(15)).await,
+        }
+    };
+    let address = server.tailcat_addr();
+    if let Ok(mut mine) = ADDRESS.lock() {
+        *mine = Some(address.clone());
+    }
+    let mut renewed: Option<Instant> = None;
+    loop {
+        if renewed.is_none_or(|at| at.elapsed() > RENEW_LINK) {
+            let (code, owner) = {
+                let book = &data().state.book;
+                (Code::parse(&book.code), book.owner.clone())
+            };
+            if let Some(code) = code
+                && publish(&code, &owner, &address).await
+            {
+                renewed = Some(Instant::now());
+            }
+        }
+        if VISIBLE.load(Ordering::Relaxed) {
+            let codes = data().state.book.to_visit();
+            visit(codes, false);
+        }
+        let _ = tokio::time::timeout(VISIT_EVERY, WAKE.notified()).await;
+    }
+}
+
+fn keys(identity: &str) -> ([u8; 32], [u8; 32]) {
+    let byte = |n: usize| {
+        let hex = identity.get(2 * n..2 * n + 2)?;
+        u8::from_str_radix(hex, 16).ok()
+    };
+    // A damaged file gives a new identity, which friends then do not find.
+    let half = |start| std::array::from_fn(|n| byte(start + n).unwrap_or_else(|| random::<1>()[0]));
+    (half(0), half(32))
+}

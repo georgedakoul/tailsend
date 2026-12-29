@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tailcat::PrivateKey;
 use tailsend_core::bridge::Traffic;
+use tailsend_core::friends::Book;
 use tailsend_core::{Code, Folder, owner_token, random};
 
 #[derive(Serialize, Deserialize)]
@@ -143,6 +144,22 @@ pub fn read_all() -> Vec<Saved> {
 pub fn forget(id: u64) {
     if let Ok(home) = home(id) {
         let _ = std::fs::remove_dir_all(home);
+    }
+}
+
+pub fn read_book() -> Book {
+    let read = || {
+        let json = std::fs::read(folder()?.join("friends.json")).ok()?;
+        serde_json::from_slice(&json).ok()
+    };
+    read().unwrap_or_default()
+}
+
+pub fn write_book(book: &Book) {
+    let Some(folder) = folder() else { return };
+    let json = serde_json::to_vec(&book.for_storage()).expect("a book always serializes");
+    if let Err(error) = write_whole(folder.join("friends.json"), &json) {
+        eprintln!("saving friends: {error}");
     }
 }
 

@@ -1,7 +1,11 @@
 //! Hosting on a phone or a PC. A share outlives the process that made it: the app may be closed at
 //! any time, and the share picks up again, with the same link, from what `saved` wrote down.
 
+mod friends;
+mod guest;
 mod host;
+mod nearby;
+mod road;
 mod saved;
 
 #[cfg(target_os = "android")]
@@ -11,6 +15,9 @@ mod system;
 #[path = "desktop.rs"]
 mod system;
 
+pub use friends::{change_book, look, meet};
+pub use guest::*;
+pub use nearby::*;
 pub use system::*;
 
 use super::{Draft, Hosting, PICTURE, Picked, Picture, Profile, Share, Slot, State};
@@ -23,8 +30,9 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use system::{folder, keep_running, release, reopen, shares_changed};
 use tailcat::Server;
-use tailsend_core::Entry;
+use tailsend_core::{Entry, Link};
 use tailsend_core::bridge::Traffic;
+use tailsend_core::friends::Change;
 use tokio::runtime::Runtime;
 
 static DATA: LazyLock<Mutex<Data>> = LazyLock::new(Mutex::default);
@@ -44,6 +52,7 @@ struct Data {
     /// What serves each share.
     live: HashMap<u64, Live>,
     next_key: u64,
+    opened: Option<Link>,
 }
 
 struct Live {
@@ -135,7 +144,7 @@ fn set_picture(slot: Slot, picture: Option<Picture>) {
         data.state.profile.clone()
     });
     if slot == Slot::Photo {
-        saved::write_profile(&profile);
+        profile_changed(&profile);
     }
 }
 
@@ -144,7 +153,12 @@ pub fn set_name(name: &str) {
         data.state.profile.name = name.to_owned();
         data.state.profile.clone()
     });
-    saved::write_profile(&profile);
+    profile_changed(&profile);
+}
+
+fn profile_changed(profile: &Profile) {
+    saved::write_profile(profile);
+    change_book(Change::Me(profile.person()));
 }
 
 pub fn edit_draft(update: impl FnOnce(&mut Draft)) {
@@ -165,15 +179,25 @@ pub fn remove(key: u64) {
 pub fn start() -> u64 {
     let id = now_ms();
     let share = change(|data| {
-        let share = std::mem::take(&mut data.state.draft).into_share(id);
+        let draft = std::mem::take(&mut data.state.draft);
+        let invited = draft.friends.clone();
+        let share = draft.into_share(id);
         let files = std::mem::take(&mut data.drafted);
         let folder = share.folder(&data.state.profile);
         let saved = Saved::new(id, folder, &files);
         saved.write(&files);
         data.state.shares.insert(0, share);
         data.live.insert(id, Live::new(saved, files));
-        id
+        (id, invited)
     });
+    let (share, invited) = share;
+    for code in invited {
+        change_book(Change::Invite {
+            id,
+            code,
+            invited: true,
+        });
+    }
     // Before the link exists, because Android only allows it while the app is in front.
     keep_running();
     host::open(share, false);
@@ -201,6 +225,7 @@ pub fn stop(id: u64) {
         (live, unused)
     });
     saved::forget(id);
+    change_book(Change::Close(id));
     unused.iter().for_each(|uri| release(uri));
     shares_changed();
     if let Some(live) = live {
@@ -208,8 +233,7 @@ pub fn stop(id: u64) {
             if let Some(server) = live.server {
                 server.close().await;
             }
-            // Left alone, the record expires by itself.
-            let _ = host::remove_link(&live.saved).await;
+            host::remove_link(&live.saved).await;
         });
     }
 }
@@ -247,6 +271,7 @@ fn restore() {
         // Listed at once, so that the service knows it has work, and served once the files open.
         data.state.shares = all.iter().map(Saved::share).collect();
     });
+    friends::restore();
     if all.is_empty() {
         return;
     }
@@ -287,4 +312,16 @@ fn add(offered: Offered, name: String, size: u64, mime: String) {
         data.drafted.push(offered);
         data.state.draft.number_repeats();
     });
+}
+
+/// The link of the web address that opened the app, once.
+pub fn take_opened() -> Option<Link> {
+    data().opened.take()
+}
+
+/// Called when something outside opens the app with a link.
+fn open_link(url: &str) {
+    if let Some(link) = Link::parse(url) {
+        change(|data| data.opened = Some(link));
+    }
 }

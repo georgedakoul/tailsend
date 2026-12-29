@@ -1,18 +1,17 @@
 //! Serves one share over Tailcat and keeps its link alive.
 
-use super::{Hosting, RUNTIME, Saved, change, data, now_ms, shares_changed, stop};
+use super::road::{self, publish, withdraw};
+use super::{Hosting, RUNTIME, Saved, change, data, friends, now_ms, shares_changed, stop};
 use std::fs::File;
 use std::io::{Error, Result};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use tailcat::{PrivateKey, Region, Server, ServerConfig, TcpHandler, protocol};
+use tailcat::Server;
 use tailsend_core::bridge::Traffic;
-use tailsend_core::{Code, Conn, Folder, Link, Locker, PORT, Source, serve};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
-use tokio::task::JoinSet;
+use tailsend_core::{Code, Folder, Link, PORT, Source, serve};
 
-const RENEW_LINK: Duration = Duration::from_secs(12 * 3600);
+pub const RENEW_LINK: Duration = Duration::from_secs(12 * 3600);
 
 pub struct Offered {
     /// Finds the file again in a later run of the app.
@@ -63,7 +62,7 @@ fn is_current(id: u64, turn: u64) -> bool {
 async fn run(id: u64, turn: u64, offer: Arc<Offer>, patient: bool) {
     let mut wait = 5;
     let server = loop {
-        match listen(offer.clone()).await {
+        match serve_offer(offer.clone()).await {
             Ok(server) => break server,
             Err(_) if patient && is_current(id, turn) => {
                 tokio::time::sleep(Duration::from_secs(wait)).await;
@@ -73,8 +72,9 @@ async fn run(id: u64, turn: u64, offer: Arc<Offer>, patient: bool) {
         }
     };
     let address = server.tailcat_addr();
-    let locker = locker(&offer.saved).await;
-    let mut stored = publish(&offer.saved, &locker, &address).await;
+    let code = code(&offer.saved);
+    let owner = &offer.saved.owner;
+    let mut stored = publish(&code, owner, &address).await;
     let unwanted = change(|data| match data.live.get_mut(&id) {
         Some(live) if live.turn == turn => {
             live.server = Some(server);
@@ -87,9 +87,9 @@ async fn run(id: u64, turn: u64, offer: Arc<Offer>, patient: bool) {
     }
     // The long link carries the address itself, so sharing works even without the site's storage.
     let long = Link::Address(address.clone());
-    let short = Code::parse(&offer.saved.code).map(Link::Code);
-    let link = short.filter(|_| stored).unwrap_or(long);
+    let link = if stored { Link::Code(code.clone()) } else { long };
     show(id, turn, Hosting::Open(link.url()));
+    friends::offer(id);
 
     let mut renewed = Instant::now();
     while is_current(id, turn) {
@@ -97,11 +97,11 @@ async fn run(id: u64, turn: u64, offer: Arc<Offer>, patient: bool) {
             return stop(id);
         }
         if stored && renewed.elapsed() > RENEW_LINK {
-            stored = publish(&offer.saved, &locker, &address).await;
+            stored = publish(&code, owner, &address).await;
             renewed = Instant::now();
         } else if !stored && renewed.elapsed() > Duration::from_secs(60) {
             // Brings back a short link that people may already have.
-            stored = publish(&offer.saved, &locker, &address).await;
+            stored = publish(&code, owner, &address).await;
             renewed = Instant::now();
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -120,78 +120,28 @@ fn show(id: u64, turn: u64, hosting: Hosting) {
     shares_changed();
 }
 
-async fn locker(saved: &Saved) -> Locker {
-    let code = Code::parse(&saved.code).unwrap_or_else(Code::random);
-    tokio::task::spawn_blocking(move || code.locker())
-        .await
-        .expect("deriving a key does not panic")
+fn code(saved: &Saved) -> Code {
+    // Only a damaged file holds something else, and then a new link is all there is to give.
+    Code::parse(&saved.code).unwrap_or_else(Code::random)
 }
 
-async fn publish(saved: &Saved, locker: &Locker, address: &str) -> bool {
-    let request = http().put(locker.url()).body(locker.seal(address));
-    let answer = request.header("X-Owner", &saved.owner).send().await;
-    answer.is_ok_and(|answer| answer.status().is_success())
+pub async fn remove_link(saved: &Saved) {
+    withdraw(&code(saved), &saved.owner).await;
 }
 
-pub async fn remove_link(saved: &Saved) -> reqwest::Result<()> {
-    let request = http().delete(locker(saved).await.url());
-    request.header("X-Owner", &saved.owner).send().await?;
-    Ok(())
-}
-
-fn http() -> reqwest::Client {
-    let builder = reqwest::Client::builder().timeout(Duration::from_secs(10));
-    builder.build().expect("the TLS setup is fixed")
-}
-
-async fn listen(offer: Arc<Offer>) -> anyhow::Result<Server> {
-    let saved = &offer.saved;
-    Server::start(ServerConfig {
-        key: Some(PrivateKey(saved.key)),
-        preshared_key: Some(saved.preshared_key),
-        region: Some(nearest_relay().await?),
-        on_tcp: Some(Arc::new(move |port| {
-            let offer = offer.clone();
-            let handler: TcpHandler = Arc::new(move |stream| {
-                let visit = Visit {
-                    offer: offer.clone(),
-                    listed: false.into(),
-                };
-                Box::pin(async move {
-                    // An error here only means this guest left.
-                    let _ = serve(Stream(stream), &visit).await;
-                })
-            });
-            (port == PORT).then_some(handler)
-        })),
-        served_tcp_ports: Some(vec![(PORT, PORT)]),
-        ..Default::default()
+async fn serve_offer(offer: Arc<Offer>) -> anyhow::Result<Server> {
+    let (key, preshared_key) = (offer.saved.key, offer.saved.preshared_key);
+    road::listen(key, preshared_key, PORT, move |stream| {
+        let visit = Visit {
+            offer: offer.clone(),
+            listed: false.into(),
+        };
+        async move {
+            // An error here only means this guest left.
+            let _ = serve(stream, &visit).await;
+        }
     })
     .await
-}
-
-/// Upstream measures relays over UDP and picks one at random, perhaps on another continent, where
-/// a network blocks that. This waits for a whole answer over HTTPS, because some mobile networks
-/// accept a bare connection on the relay's behalf.
-async fn nearest_relay() -> anyhow::Result<Region> {
-    let map = protocol::fetch_derp_map(None, true).await?;
-    let http = http();
-    let mut race = JoinSet::new();
-    for region in map.regions.into_values() {
-        let http = http.clone();
-        race.spawn(async move {
-            let host = &region.nodes.first()?.host_name;
-            let probe = format!("https://{host}/derp/latency-check");
-            let answer = http.get(probe).send().await.ok()?;
-            answer.status().is_success().then_some(region)
-        });
-    }
-    while let Some(finished) = race.join_next().await {
-        if let Ok(Some(region)) = finished {
-            return Ok(region);
-        }
-    }
-    anyhow::bail!("no relay could be reached")
 }
 
 /// Reads without a shared position, because several guests may read one file at once.
@@ -200,20 +150,6 @@ fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> Result<usize> {
     return std::os::unix::fs::FileExt::read_at(file, buffer, offset);
     #[cfg(windows)]
     return std::os::windows::fs::FileExt::seek_read(file, buffer, offset);
-}
-
-struct Stream(DuplexStream);
-
-impl Conn for Stream {
-    async fn read(&mut self) -> Result<Option<Vec<u8>>> {
-        let mut buffer = Vec::with_capacity(4096);
-        let n = self.0.read_buf(&mut buffer).await?;
-        Ok((n > 0).then_some(buffer))
-    }
-
-    async fn write(&mut self, data: &[u8]) -> Result<()> {
-        self.0.write_all(data).await
-    }
 }
 
 struct Offer {

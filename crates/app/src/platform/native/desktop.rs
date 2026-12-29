@@ -1,6 +1,8 @@
 //! Windows, macOS and Linux.
 
+use super::nearby::noticed;
 use super::{Offered, RUNTIME, Slot, add, picture_of, restore, set_picture};
+use tailsend_core::numbered;
 use dioxus::prelude::spawn;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage};
@@ -8,6 +10,7 @@ use rfd::AsyncFileDialog;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
 pub const KEEP_OPEN: &str = "Links work while TailSend is open and this computer is awake. Close it and they pause, then return with the same link when you open it again.";
 const THUMB_SIDE: u32 = 480;
@@ -91,6 +94,42 @@ pub(super) fn release(_: &str) {}
 
 pub(super) fn reopen(path: &str) -> Option<File> {
     File::open(path).ok()
+}
+
+/// The window is right there, and shows the same as a question.
+pub(super) fn notify(_: &str) {}
+
+/// Creates a file under a free name. Returns it with its place, for [`keep`] or [`discard`].
+pub(super) fn create(folder: Option<&str>, name: &str, _: &str) -> std::io::Result<(File, String)> {
+    let folder = match folder {
+        Some(folder) => PathBuf::from(folder),
+        None => dirs::download_dir().ok_or(std::io::ErrorKind::NotFound)?,
+    };
+    std::fs::create_dir_all(&folder)?;
+    let mut n = 1;
+    loop {
+        let path = match n {
+            1 => folder.join(name),
+            _ => folder.join(numbered(name, n)),
+        };
+        match File::create_new(&path) {
+            Ok(file) => return Ok((file, path.to_string_lossy().into_owned())),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+pub(super) fn keep(_: &str) {}
+
+pub(super) fn discard(path: &str) {
+    let _ = std::fs::remove_file(path);
+}
+
+/// Asks for a folder to save in. `None` when the person changed their mind.
+pub async fn pick_folder() -> Option<super::Destination> {
+    let folder = AsyncFileDialog::new().pick_folder().await?;
+    Some(Some(folder.path().to_str()?.to_owned()))
 }
 
 pub fn can_install() -> bool {
@@ -185,6 +224,77 @@ fn thumbnail(path: &Path) -> Option<Vec<u8>> {
     let encoder = JpegEncoder::new_with_quality(&mut jpeg, 80);
     picture.to_rgb8().write_with_encoder(encoder).ok()?;
     Some(jpeg)
+}
+
+/// Holds what sends and hears the signal. Dropping it ends both.
+static SIGNAL: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+
+pub(super) fn stop_signal() {
+    if let Ok(mut signal) = SIGNAL.lock()
+        && let Some(signal) = signal.take()
+    {
+        signal.abort();
+    }
+}
+
+/// Sends a service number over Bluetooth and listens for those of others.
+pub(super) async fn start_signal(service: [u8; 16]) -> Result<(), String> {
+    use ble_peripheral_rust::{Peripheral, PeripheralImpl};
+    use btleplug::api::{Central, Manager as _, ScanFilter};
+    use futures_util::StreamExt;
+
+    stop_signal();
+    const OFF: &str = "Bluetooth is off, or this computer has none.";
+    let manager = btleplug::platform::Manager::new().await;
+    let adapters = manager.map_err(|_| OFF)?.adapters().await;
+    let adapter = adapters.map_err(|_| OFF)?.into_iter().next().ok_or(OFF)?;
+    let mut heard = adapter.events().await.map_err(|_| OFF)?;
+    let scan = adapter.start_scan(ScanFilter::default()).await;
+    scan.map_err(|error| format!("{OFF} ({error})"))?;
+
+    let task = RUNTIME.spawn(async move {
+        // The events are about readable data, which a signal does not have.
+        let (events, _unused) = tokio::sync::mpsc::channel(8);
+        let mut sender = Peripheral::new(events).await.ok();
+        if let Some(sender) = &mut sender {
+            for _ in 0..20 {
+                if sender.is_powered().await.unwrap_or(false) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            let number = uuid::Uuid::from_bytes(service);
+            // Hearing others still works on a computer that cannot send.
+            if let Err(error) = sender.start_advertising("", &[number]).await {
+                eprintln!("sending over Bluetooth: {error}");
+            }
+        }
+        // Dropped with the task, which stops the sending.
+        let _sender = Sending(sender);
+        while let Some(event) = heard.next().await {
+            use btleplug::api::CentralEvent::ServicesAdvertisement;
+            if let ServicesAdvertisement { services, .. } = event {
+                services.iter().for_each(|number| noticed(*number.as_bytes()));
+            }
+        }
+    });
+    if let Ok(mut signal) = SIGNAL.lock() {
+        *signal = Some(task.abort_handle());
+    }
+    Ok(())
+}
+
+struct Sending(Option<ble_peripheral_rust::Peripheral>);
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        if let Some(mut sender) = self.0.take() {
+            RUNTIME.spawn(async move {
+                use ble_peripheral_rust::PeripheralImpl;
+                let _ = sender.stop_advertising().await;
+            });
+        }
+    }
 }
 
 pub fn copy(text: &str) {
