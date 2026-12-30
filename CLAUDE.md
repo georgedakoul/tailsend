@@ -5,7 +5,7 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 25, 9 and 4 passed.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 25, 15 and 4 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.
@@ -43,6 +43,11 @@ design, `docs/adr/` the decisions.
   in `scripts/build-desktop.sh`, `icons/tailsend.desktop` for the .deb, and `register_links` in
   `native/desktop.rs` for Windows and AppImages. The `[deep_links]` part of `Dioxus.toml` did not reach the Mac app.
 - Android opens `https` links in the app only when it is signed with the release key, which `assetlinks.json` names.
+- Every text on the screen goes through `words.rs` (`t`, `tf`, `n_of`, `k`, and `say` in Kotlin). The English is the key
+  in `crates/app/lang/*.json`, and a test names what each language lacks. `LIST_TEXTS=<file>` writes all keys.
+- `cmd jobscheduler run -f dev.koulouris.tailsend 2` makes an emulator look for news at once, also with the app closed.
+- The site stores each visit to a code in KV, which allows 1000 writes a day for free. The job that looks for news
+  only reads, so keep `publish` out of it.
 - Text fields use `initial_value`. A controlled `value` loses letters under fast typing on Android.
 - The wire format has users in the field: new parts of `Folder` need `#[serde(default)]`.
 - Do not open extra connections to beat the shared relays' rate limit. They are a free public service.

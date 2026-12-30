@@ -33,7 +33,13 @@ in the Android and desktop apps. They have to accept first. Then choose them whe
 and they are asked again: they see who offers how many files, and nothing else until they accept. You
 see their answer on the share. Accepted folders appear under Shared with you. On a computer a small part
 of TailSend waits for friends after you close the window, starts with the computer, and shows a
-notification when one of them sends you something. A switch on the Friends page turns that off.
+notification when one of them sends you something. With the Android app closed, the phone looks for news
+about every 15 minutes.
+
+**Settings,** on the Profile page, has the language and what you are notified about: folders and requests
+from friends, and folders that close soon, yours or a friend's you have not saved. TailSend speaks
+Albanian, Bulgarian, Dutch, English, French, German, Greek, Italian, Polish, Portuguese, Romanian,
+Spanish, Turkish and Ukrainian, and starts in the language of the device.
 
 **Your profile** is a name and a photo that people see on your shares. It starts with an invented name
 and is kept only on your device.
@@ -127,8 +133,9 @@ sequenceDiagram
 
 ## Limits worth knowing
 
-- **A friend whose phone has TailSend closed is asked later,** when they open it. There are no push
-  notifications, because those need a server that knows both of you. A computer that is on hears at once.
+- **A phone with TailSend closed hears of a folder within about 15 minutes,** or later when it saves
+  battery, and of a friend request when the app is opened. An instant push needs a server that knows both
+  of you, and there is none. A computer that is on hears at once.
 - **Friends of a browser live in that browser.** Clearing its data clears them, and one tab at a time
   can use them.
 - **Visible nearby needs Bluetooth on both sides,** and no browser has it, so an iPhone uses the QR code

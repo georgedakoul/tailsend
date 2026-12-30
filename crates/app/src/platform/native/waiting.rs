@@ -33,11 +33,11 @@ pub fn set_waiting(on: bool) {
     if let Err(error) = changed {
         eprintln!("changing what happens while closed: {error}");
     }
-    met_friends(false);
+    met_friends();
 }
 
 /// There is someone to hear from, so from now on this starts with the computer.
-pub fn met_friends(_: bool) {
+pub fn met_friends() {
     // A test with its own folder must not change how the computer starts.
     if std::env::var_os("TAILSEND_DATA").is_some() {
         return;

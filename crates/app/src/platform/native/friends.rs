@@ -1,7 +1,7 @@
 //! Talks with friends while the app runs.
 
 use super::road::{self, Stream, publish};
-use super::{Notice, RUNTIME, change, data, notify, saved, system};
+use super::{Notice, RUNTIME, change, data, notify, reminders, saved, system};
 use crate::words::{t, tf};
 use std::collections::BTreeSet;
 use std::io::{Error, Result};
@@ -67,7 +67,8 @@ fn announce(before: &Book, after: &Book) {
         }
         all
     };
-    for (_, id, name) in waiting(after).difference(&waiting(before)) {
+    for (code, id, name) in waiting(after).difference(&waiting(before)) {
+        reminders::announced(code, *id);
         let parts = [("name", name.as_str())];
         let (kind, title) = match id {
             0 => (
@@ -121,7 +122,6 @@ pub fn meet() {
     if STARTED.swap(true, Ordering::Relaxed) {
         return;
     }
-    let first = data().state.book.code.is_empty();
     Here.with(|book| {
         book.open();
         if book.identity.is_empty() {
@@ -129,7 +129,7 @@ pub fn meet() {
             book.identity = keys.iter().map(|byte| format!("{byte:02x}")).collect();
         }
     });
-    system::met_friends(first);
+    system::met_friends();
     RUNTIME.spawn(run());
 }
 
@@ -157,6 +157,10 @@ pub fn set_visible(visible: bool) {
 }
 
 pub fn change_book(change: Change) {
+    // From here on there is someone who may send something, so the question makes sense.
+    if matches!(change, Change::Ask(_) | Change::Accept(_)) {
+        system::ask_to_notify();
+    }
     let codes = Here.with(|book| book.apply(change));
     visit(codes, true);
 }

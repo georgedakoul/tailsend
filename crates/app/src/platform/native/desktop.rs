@@ -294,6 +294,7 @@ pub fn may_notify() -> bool {
 }
 
 pub fn allow_notices() {}
+pub(super) fn ask_to_notify() {}
 pub(super) fn settings_changed() {}
 
 /// The languages of the system, the preferred one first.

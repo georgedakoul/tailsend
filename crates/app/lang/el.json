@@ -224,8 +224,8 @@
  "the sender went offline": "ο αποστολέας αποσυνδέθηκε",
  "this device is out of space": "δεν υπάρχει άλλος χώρος σε αυτή τη συσκευή",
  "{name} closes soon": "Ο φάκελος «{name}» κλείνει σύντομα",
- "{name} wants to be your friend": "{name}: θέλει να γίνετε φίλοι",
- "{name} wants to share files with you": "{name}: θέλει να σου στείλει αρχεία",
+ "{name} wants to be your friend": "{name} θέλει να γίνετε φίλοι",
+ "{name} wants to share files with you": "{name} θέλει να σου στείλει αρχεία",
  "{name} was not saved: {reason}.": "{name}: δεν αποθηκεύτηκε, {reason}.",
  "{n} of {all} selected": "{n} από {all} επιλεγμένα"
 }

@@ -114,11 +114,12 @@ pub fn languages() -> Vec<String> {
     known.unwrap_or_default()
 }
 
-/// Asks to show notifications at the moment they become useful, and plans to look for news.
-pub(super) fn met_friends(first: bool) {
-    if first {
-        call("askToNotify", None);
-    }
+/// Android asks the person, and only as often as it finds proper.
+pub(super) fn ask_to_notify() {
+    call("askToNotify", None);
+}
+
+pub(super) fn met_friends() {
     settings_changed();
 }
 

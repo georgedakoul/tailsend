@@ -123,6 +123,8 @@ class MainActivity : WryActivity() {
     override fun onStart() {
         super.onStart()
         Bridge.visible(true)
+        // Whatever they said is on the screen now. The one of the open shares stays.
+        getSystemService(NotificationManager::class.java).cancelAll()
     }
 
     override fun onStop() {

@@ -107,6 +107,21 @@ pub fn look() {
     }
 }
 
+/// The person just heard of this folder. If it is about to close, that was the reminder too.
+pub fn announced(code: &str, id: u64) {
+    change(|data| {
+        let friend = data.state.book.friend(code);
+        let mut offers = friend.into_iter().flat_map(|friend| &friend.offers);
+        let ends = offers
+            .find(|got| got.offer.id == id)
+            .and_then(|got| got.offer.ends);
+        if ends.is_some_and(|ends| is_near(id, ends, now_ms())) {
+            data.told.insert(theirs(code, id));
+            saved::write_told(&data.told);
+        }
+    });
+}
+
 /// Everything in this folder was saved, so nobody has to be reminded of it.
 pub fn saved_all(link: &Link) {
     change(|data| {

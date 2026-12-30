@@ -8,7 +8,7 @@ So once someone has used Friends, the same program stays without a window after 
 with the computer (`platform/native/waiting.rs`). It talks with friends and shows a notification that
 opens the window with the question. No server or push service is involved, and nothing arrives before
 it is accepted, so the rest of ADR 0006 stands. It takes about 50 MB of memory, against 160 MB with a
-window. A switch on the Friends page turns it off.
+window. A switch in Settings turns it off.
 
 Shares still pause when the window closes. Serving them from something nobody sees would leave files
 open to anyone with the link after the person believed they had closed it.
