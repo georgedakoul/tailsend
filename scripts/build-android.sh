@@ -20,7 +20,11 @@ rm -rf "$project/app/src/main/jniLibs"
 (cd crates/app && dx build --platform android --features mobile --release --target "$target")
 resources
 rm -f "$project"/app/src/main/res/mipmap-*dpi/ic_launcher.webp
-sed -i "s/versionCode = 1$/versionCode = $(git rev-list --count HEAD)/" "$project/app/build.gradle.kts"
+# Libraries bring files for every processor. With them the app would be offered to phones it cannot run on.
+abi=arm64-v8a
+[[ $target == x86_64-* ]] && abi=x86_64
+sed -i "s/versionCode = 1$/versionCode = $(git rev-list --count HEAD)\n        ndk { abiFilters += \"$abi\" }/" "$project/app/build.gradle.kts"
+grep -q "abiFilters" "$project/app/build.gradle.kts"
 (cd "$project" && ./gradlew --quiet assembleRelease bundleRelease)
 
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
