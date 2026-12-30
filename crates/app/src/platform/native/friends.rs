@@ -1,7 +1,8 @@
 //! Talks with friends while the app runs.
 
 use super::road::{self, Stream, publish};
-use super::{RUNTIME, change, data, saved, system};
+use super::{Notice, RUNTIME, change, data, notify, saved, system};
+use crate::words::{t, tf};
 use std::collections::BTreeSet;
 use std::io::{Error, Result};
 use std::sync::Mutex;
@@ -67,25 +68,51 @@ fn announce(before: &Book, after: &Book) {
         all
     };
     for (_, id, name) in waiting(after).difference(&waiting(before)) {
-        system::notify(&match id {
-            0 => format!("{name} wants to be your friend"),
-            _ => format!("{name} wants to share files with you"),
-        });
+        let parts = [("name", name.as_str())];
+        let (kind, title) = match id {
+            0 => (
+                Notice::Requests,
+                tf("{name} wants to be your friend", &parts),
+            ),
+            _ => (
+                Notice::Folders,
+                tf("{name} wants to share files with you", &parts),
+            ),
+        };
+        notify(kind, &title, t("Open TailSend to accept or decline."));
     }
 }
 
 /// Continues with the friends of an earlier run.
 pub fn restore() {
     let book = saved::read_book();
-    let used = !book.code.is_empty();
     change(|data| {
         let open: BTreeSet<u64> = data.state.shares.iter().map(|share| share.id).collect();
         data.state.book = book;
         data.state.book.me = data.state.profile.person();
         data.state.book.mine.retain(|id, _| open.contains(id));
     });
+}
+
+/// Starts talking with friends if there may be any.
+pub fn meet_known() {
+    let used = !data().state.book.code.is_empty();
     if used {
         meet();
+    }
+}
+
+/// Asks each friend once what is new, without being reachable for them.
+#[cfg(target_os = "android")]
+pub async fn look_for_news() {
+    let codes = data().state.book.to_visit();
+    let visits = codes.into_iter().map(|code| {
+        RUNTIME.spawn(async move {
+            let _ = tokio::time::timeout(PATIENCE, friends::sync(&Here, &code, false)).await;
+        })
+    });
+    for visit in visits.collect::<Vec<_>>() {
+        let _ = visit.await;
     }
 }
 
@@ -94,6 +121,7 @@ pub fn meet() {
     if STARTED.swap(true, Ordering::Relaxed) {
         return;
     }
+    let first = data().state.book.code.is_empty();
     Here.with(|book| {
         book.open();
         if book.identity.is_empty() {
@@ -101,7 +129,7 @@ pub fn meet() {
             book.identity = keys.iter().map(|byte| format!("{byte:02x}")).collect();
         }
     });
-    system::met_friends();
+    system::met_friends(first);
     RUNTIME.spawn(run());
 }
 
@@ -112,10 +140,17 @@ pub fn set_watched(watched: bool) {
     WATCHED.store(watched, Ordering::Relaxed);
 }
 
+pub fn is_watched() -> bool {
+    WATCHED.load(Ordering::Relaxed)
+}
+
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn set_visible(visible: bool) {
     set_watched(visible);
     let before = VISIBLE.swap(visible, Ordering::Relaxed);
+    if visible {
+        meet_known();
+    }
     if visible && !before {
         WAKE.notify_one();
     }

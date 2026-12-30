@@ -1,21 +1,28 @@
 use crate::profile::{NameField, PhotoButton};
 use crate::support::Agree;
+use crate::words::{k, t, tf};
 use crate::{Ui, platform};
 use dioxus::prelude::*;
 
 const STEPS: [(&str, &str); 4] = [
     (
-        "Choose anything",
-        "Photos, videos, documents. Full quality, with no limit on size. Nothing is uploaded, your files stay on this device.",
+        k("Choose anything"),
+        k(
+            "Photos, videos, documents. Full quality, with no limit on size. Nothing is uploaded, your files stay on this device.",
+        ),
     ),
     (
-        "Send one link",
-        "Share it in any chat or show the QR code. People open it in their browser and save what they want. They install nothing.",
+        k("Send one link"),
+        k(
+            "Share it in any chat or show the QR code. People open it in their browser and save what they want. They install nothing.",
+        ),
     ),
-    ("Keep it open", platform::KEEP_OPEN),
+    (k("Keep it open"), platform::KEEP_OPEN),
     (
-        "Say who you are",
-        "People who open your links see this name and photo. You can change them later in Profile.",
+        k("Say who you are"),
+        k(
+            "People who open your links see this name and photo. You can change them later in Profile.",
+        ),
     ),
 ];
 
@@ -32,7 +39,7 @@ pub fn Onboarding() -> Element {
     let last = step() == STEPS.len() - 1;
     rsx! {
         div { class: "intro", role: "dialog", "aria-modal": "true", "aria-labelledby": "intro-title",
-            button { class: "quiet skip", onclick: move |_| done(), "Skip" }
+            button { class: "quiet skip", onclick: move |_| done(), {t("Skip")} }
             div { class: "intro-body",
                 if last {
                     PhotoButton {}
@@ -40,11 +47,11 @@ pub fn Onboarding() -> Element {
                     Picture { step: step() }
                 }
                 div { "aria-live": "polite",
-                    h1 { id: "intro-title", "{title}" }
-                    p { class: "lead", "{text}" }
+                    h1 { id: "intro-title", {t(title)} }
+                    p { class: "lead", {t(text)} }
                     if step() == 2 && platform::can_install() {
                         p { class: "tip",
-                            "To keep TailSend as an app, tap the Share button in Safari, then Add to Home Screen."
+                            {t("To keep TailSend as an app, tap the Share button in Safari, then Add to Home Screen.")}
                         }
                     }
                 }
@@ -53,7 +60,7 @@ pub fn Onboarding() -> Element {
                 }
             }
             div { class: "intro-foot",
-                div { class: "dots", "aria-label": "Step {step() + 1} of {STEPS.len()}", role: "img",
+                div { class: "dots", "aria-label": tf("Step {n} of {all}", &[("n", &(step() + 1).to_string()), ("all", &STEPS.len().to_string())]), role: "img",
                     for n in 0..STEPS.len() {
                         i { key: "{n}", class: if n == step() { "on" } }
                     }
@@ -62,9 +69,9 @@ pub fn Onboarding() -> Element {
                     class: "primary",
                     autofocus: true,
                     onclick: move |_| if last { done() } else { step += 1 },
-                    if last { "Get started" } else { "Next" }
+                    if last { {t("Get started")} } else { {t("Next")} }
                 }
-                Agree { action: "using TailSend" }
+                Agree {}
             }
         }
     }

@@ -5,6 +5,7 @@ mod friends;
 mod guest;
 mod host;
 mod nearby;
+mod reminders;
 mod road;
 mod saved;
 
@@ -20,11 +21,13 @@ pub use guest::*;
 pub use nearby::*;
 pub use system::*;
 
-use super::{Draft, Hosting, PICTURE, Picked, Picture, Profile, Share, Slot, State};
+use super::{
+    Draft, Hosting, Notice, PICTURE, Picked, Picture, Profile, Settings, Share, Slot, State,
+};
 use base64::Engine;
 use host::{Counters, Offered};
 use saved::Saved;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -53,6 +56,8 @@ struct Data {
     live: HashMap<u64, Live>,
     next_key: u64,
     opened: Option<Link>,
+    /// The folders nobody has to be reminded of again.
+    told: BTreeSet<String>,
 }
 
 struct Live {
@@ -161,6 +166,32 @@ fn profile_changed(profile: &Profile) {
     change_book(Change::Me(profile.person()));
 }
 
+pub fn change_settings(update: impl FnOnce(&mut Settings)) {
+    let settings = change(|data| {
+        update(&mut data.state.settings);
+        data.state.settings.clone()
+    });
+    saved::write_settings(&settings);
+    speak(&settings);
+    system::settings_changed();
+}
+
+/// The process may never have a window, and still has something to say.
+fn speak(settings: &Settings) {
+    crate::words::speak(settings.language.as_deref(), &languages());
+}
+
+pub fn set_page_language(code: &str) {
+    dioxus::prelude::document::eval(&format!("document.documentElement.lang = '{code}'"));
+}
+
+/// Shows a notification, unless the person does not want this kind.
+fn notify(kind: Notice, title: &str, hint: &str) {
+    if !data().state.settings.quiet.contains(&kind) {
+        system::show_notice(kind, title, hint);
+    }
+}
+
 pub fn edit_draft(update: impl FnOnce(&mut Draft)) {
     change(|data| update(&mut data.state.draft));
 }
@@ -252,6 +283,8 @@ impl Live {
 
 /// Brings back what an earlier run of the app knew. Its shares open again only if `serve` says so.
 fn restore(serve: bool) {
+    let settings = saved::read_settings();
+    speak(&settings);
     let profile = saved::read_profile().unwrap_or_else(|| {
         let profile = Profile::invent();
         saved::write_profile(&profile);
@@ -268,10 +301,16 @@ fn restore(serve: bool) {
     all.sort_by_key(|saved| std::cmp::Reverse(saved.id));
     change(|data| {
         data.state.profile = profile;
+        data.state.settings = settings;
+        data.told = saved::read_told();
         // Listed at once, so that the service knows it has work, and served once the files open.
         data.state.shares = all.iter().map(Saved::share).collect();
     });
     friends::restore();
+    if system::MEETS_AT_ONCE || !all.is_empty() {
+        friends::meet_known();
+    }
+    RUNTIME.spawn(reminders::watch());
     if all.is_empty() || !serve {
         return;
     }

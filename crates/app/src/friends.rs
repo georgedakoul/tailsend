@@ -1,6 +1,7 @@
 use crate::platform;
 use crate::share::LinkCard;
 use crate::widgets::{Avatar, FolderPicture, Icon, Symbol};
+use crate::words::{t, tf};
 use crate::{Ui, format};
 use dioxus::prelude::*;
 use tailsend_core::friends::{Bond, Book, Card, Change, Friend, Received};
@@ -15,8 +16,8 @@ pub fn Friends() -> Element {
     if state.book_busy {
         return rsx! {
             section { class: "hero",
-                h1 { "Friends are open in another tab" }
-                p { class: "lead", "Close the other TailSend tab, then load this page again." }
+                h1 { {t("Friends are open in another tab")} }
+                p { class: "lead", {t("Close the other TailSend tab, then load this page again.")} }
             }
         };
     }
@@ -27,12 +28,12 @@ pub fn Friends() -> Element {
     };
     rsx! {
         div { class: "heading",
-            h1 { "Friends" }
-            p { class: "lead", "Share folders with people you know, without sending a link." }
+            h1 { {t("Friends")} }
+            p { class: "lead", {t("Share folders with people you know, without sending a link.")} }
         }
         if of(Bond::Asking).count() > 0 {
             section { class: "block",
-                h2 { "Friend requests" }
+                h2 { {t("Friend requests")} }
                 ul { class: "people",
                     for friend in of(Bond::Asking) {
                         Request { key: "{friend.code}", friend: friend.clone() }
@@ -43,7 +44,7 @@ pub fn Friends() -> Element {
         SharedWithMe {}
         if of(Bond::Friends).count() + of(Bond::Asked).count() > 0 {
             section { class: "block",
-                h2 { "Your friends" }
+                h2 { {t("Your friends")} }
                 ul { class: "people",
                     for friend in of(Bond::Friends).chain(of(Bond::Asked)) {
                         Known { key: "{friend.code}", friend: friend.clone() }
@@ -54,12 +55,9 @@ pub fn Friends() -> Element {
         if platform::CAN_FIND_NEARBY {
             People {}
         }
-        if platform::CAN_WAIT {
-            Waiting {}
-        }
         section { class: "block",
-            h2 { "Add a friend" }
-            p { class: "muted", "Let them scan your code, or open the link they send you." }
+            h2 { {t("Add a friend")} }
+            p { class: "muted", {t("Let them scan your code, or open the link they send you.")} }
             AddByLink {}
             if let Some(code) = Code::parse(&book.code) {
                 div { class: "open my-code",
@@ -67,7 +65,7 @@ pub fn Friends() -> Element {
                 }
             }
             p { class: "notice",
-                "Someone with your code can only ask. They see your name, and nothing else until you accept."
+                {t("Someone with your code can only ask. They see your name, and nothing else until you accept.")}
             }
         }
     }
@@ -90,8 +88,8 @@ fn Request(friend: Friend) -> Element {
         li {
             Avatar { name: name.clone() }
             span { class: "who name", "{name}" }
-            button { class: "secondary small", onclick: move |_| platform::change_book(Change::Remove(no.clone())), "Decline" }
-            button { class: "primary small", onclick: move |_| platform::change_book(Change::Accept(yes.clone())), "Accept" }
+            button { class: "secondary small", onclick: move |_| platform::change_book(Change::Remove(no.clone())), {t("Decline")} }
+            button { class: "primary small", onclick: move |_| platform::change_book(Change::Accept(yes.clone())), {t("Accept")} }
         }
     }
 }
@@ -107,14 +105,14 @@ fn Known(friend: Friend) -> Element {
             span { class: "who",
                 span { class: "name", "{name}" }
                 if friend.bond == Bond::Asked {
-                    span { class: "muted", "Has not answered yet" }
+                    span { class: "muted", {t("Has not answered yet")} }
                 }
             }
             if removing() {
-                button { class: "secondary small", onclick: move |_| removing.set(false), "Keep" }
-                button { class: "danger small", onclick: move |_| platform::change_book(Change::Remove(code.clone())), "Remove" }
+                button { class: "secondary small", onclick: move |_| removing.set(false), {t("Keep")} }
+                button { class: "danger small", onclick: move |_| platform::change_book(Change::Remove(code.clone())), {t("Remove")} }
             } else {
-                button { class: "quiet small", "aria-label": "Remove {name}", onclick: move |_| removing.set(true), "Remove" }
+                button { class: "quiet small", "aria-label": tf("Remove {name}", &[("name", name)]), onclick: move |_| removing.set(true), {t("Remove")} }
             }
         }
     }
@@ -135,9 +133,9 @@ fn People() -> Element {
         section { class: "block",
             label { class: "switch-row",
                 span {
-                    b { "Visible nearby" }
+                    b { {t("Visible nearby")} }
                     span { class: "muted",
-                        "Finds people around you over Bluetooth, and lets them find you by name while this is on."
+                        {t("Finds people around you over Bluetooth, and lets them find you by name while this is on.")}
                     }
                 }
                 input {
@@ -157,35 +155,8 @@ fn People() -> Element {
                     }
                     li { class: "searching",
                         i { class: "spinner" }
-                        span { class: "muted", "Looking for people who turned this on too" }
+                        span { class: "muted", {t("Looking for people who turned this on too")} }
                     }
-                }
-            }
-        }
-    }
-}
-
-/// Whether friends are heard while the window is closed.
-#[component]
-fn Waiting() -> Element {
-    let mut on = use_signal(platform::waits);
-    rsx! {
-        section { class: "block",
-            label { class: "switch-row",
-                span {
-                    b { "Tell me when TailSend is closed" }
-                    span { class: "muted",
-                        "A small part of it starts with this computer and shows a notification when a friend sends you something. Your own shares still pause."
-                    }
-                }
-                input {
-                    r#type: "checkbox",
-                    role: "switch",
-                    checked: on(),
-                    onchange: move |_| {
-                        on.toggle();
-                        platform::set_waiting(on());
-                    },
                 }
             }
         }
@@ -199,7 +170,7 @@ fn Found(card: Card) -> Element {
         li {
             Avatar { name: name.clone() }
             span { class: "who name", "{name}" }
-            button { class: "primary small", onclick: move |_| platform::change_book(Change::Ask(card.clone())), "Add friend" }
+            button { class: "primary small", onclick: move |_| platform::change_book(Change::Ask(card.clone())), {t("Add friend")} }
         }
     }
 }
@@ -210,7 +181,7 @@ fn AddByLink() -> Element {
     let mut wrong = use_signal(|| false);
     rsx! {
         div { class: "fields",
-            label { r#for: "friend-link", "A friend's link" }
+            label { r#for: "friend-link", {t("A friend's link")} }
             input {
                 id: "friend-link",
                 placeholder: "tailsend.koulouris.dev/#@…",
@@ -228,7 +199,7 @@ fn AddByLink() -> Element {
                 },
             }
             if wrong() {
-                p { class: "notice bad", "This is not a friend's link. It has an @ after the #." }
+                p { class: "notice bad", {t("This is not a friend's link. It has an @ after the #.")} }
             }
         }
     }
@@ -251,14 +222,14 @@ pub fn Meet(link: String) -> Element {
         None => rsx! {
             section { class: "hero", "aria-live": "polite",
                 i { class: "spinner" }
-                h1 { "Looking them up" }
+                h1 { {t("Looking them up")} }
             }
         },
         Some((_, None)) => rsx! {
             section { class: "hero", "aria-live": "polite",
-                h1 { "They are not reachable" }
-                p { class: "lead", "Ask them to open TailSend, then try again." }
-                button { class: "primary big", onclick: move |_| platform::look(retry.clone()), "Try again" }
+                h1 { {t("They are not reachable")} }
+                p { class: "lead", {t("Ask them to open TailSend, then try again.")} }
+                button { class: "primary big", onclick: move |_| platform::look(retry.clone()), {t("Try again")} }
             }
         },
         Some((_, Some(card))) => {
@@ -274,19 +245,19 @@ pub fn Meet(link: String) -> Element {
                     h1 { "{name}" }
                     match bond {
                         _ if me => rsx! {
-                            p { class: "notice", "This is you." }
+                            p { class: "notice", {t("This is you.")} }
                         },
                         Some(Bond::Friends) => rsx! {
-                            p { class: "notice good", "You are friends." }
+                            p { class: "notice good", {t("You are friends.")} }
                         },
                         Some(Bond::Asked) => rsx! {
-                            p { class: "notice good", "Request sent. {name} has to accept it." }
+                            p { class: "notice good", {tf("Request sent. {name} has to accept it.", &[("name", &name)])} }
                         },
                         _ => rsx! {
-                            p { class: "notice", "Friends can offer each other folders. You choose what to accept, every time." }
+                            p { class: "notice", {t("Friends can offer each other folders. You choose what to accept, every time.")} }
                             button { class: "primary big", onclick: move |_| platform::change_book(Change::Ask(ask.clone())),
                                 Icon { symbol: Symbol::Plus }
-                                "Add friend"
+                                {t("Add friend")}
                             }
                         },
                     }
@@ -318,7 +289,7 @@ pub fn SharedWithMe() -> Element {
     }
     rsx! {
         section { class: "block",
-            h2 { "Shared with you" }
+            h2 { {t("Shared with you")} }
             ul { class: "folders",
                 for (friend , received) in accepted(&state.book) {
                     OfferedFolder { key: "{friend.code}-{received.offer.id}", friend: friend.person.name.clone(), received: received.clone() }
@@ -333,7 +304,7 @@ fn OfferedFolder(friend: String, received: Received) -> Element {
     let ui = use_context::<Ui>();
     let offer = received.offer;
     let link = Link::parse(&offer.link);
-    let files = format::count(offer.count, "file", "files");
+    let files = format::files(offer.count);
     rsx! {
         li {
             button {
@@ -341,11 +312,11 @@ fn OfferedFolder(friend: String, received: Received) -> Element {
                 disabled: link.is_none(),
                 onclick: move |_| if let Some(link) = &link { ui.follow(link) },
                 FolderPicture { src: offer.cover.as_deref().and_then(picture_url) }
-                span { class: "name title", if offer.name.is_empty() { "Opening…" } else { "{offer.name}" } }
+                span { class: "name title", if offer.name.is_empty() { {t("Opening…")} } else { "{offer.name}" } }
                 span { class: "muted", "{files}, {format::size(offer.size)}" }
                 span { class: "muted state",
                     i { class: "dot" }
-                    span { class: "name", "From {friend}" }
+                    span { class: "name", {tf("From {name}", &[("name", &friend)])} }
                 }
             }
         }
@@ -387,19 +358,23 @@ pub fn Question() -> Element {
             div { key: "{friend.code}{offer.is_some()}", class: "sheet", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "question",
                 Avatar { name: name.clone(), photo }
                 h2 { id: "question",
-                    if offer.is_some() { "{name} wants to share files with you" } else { "{name} wants to be your friend" }
+                    if offer.is_some() {
+                        {tf("{name} wants to share files with you", &[("name", &name)])}
+                    } else {
+                        {tf("{name} wants to be your friend", &[("name", &name)])}
+                    }
                 }
                 p { class: "muted",
                     if let Some(offer) = &offer {
-                        {format::count(offer.count, "file", "files")}
-                        ", {format::size(offer.size)}. Nothing opens unless you accept."
+                        "{format::files(offer.count)}, {format::size(offer.size)}. "
+                        {t("Nothing opens unless you accept.")}
                     } else {
-                        "Only accept people you know. Friends can offer you folders, and you decide about each one."
+                        {t("Only accept people you know. Friends can offer you folders, and you decide about each one.")}
                     }
                 }
                 div { class: "row",
-                    button { class: "secondary big", onclick: move |_| decline(false), "Decline" }
-                    button { class: "primary big", autofocus: true, onclick: move |_| answer(true), "Accept" }
+                    button { class: "secondary big", onclick: move |_| decline(false), {t("Decline")} }
+                    button { class: "primary big", autofocus: true, onclick: move |_| answer(true), {t("Accept")} }
                 }
             }
         }
@@ -422,7 +397,7 @@ pub fn Invited(chosen: Vec<String>, on_change: EventHandler<(String, bool)>) -> 
     }
     rsx! {
         fieldset { class: "choices",
-            legend { "Offer it to friends" }
+            legend { {t("Offer it to friends")} }
             for friend in friends {
                 label { key: "{friend.code}",
                     input {
@@ -452,9 +427,9 @@ pub fn Answers(id: u64) -> Element {
     let answers = answers.unwrap_or_default();
     let chosen: Vec<String> = answers.keys().cloned().collect();
     let said = |code: &str| match answers.get(code) {
-        Some(Some(true)) => Some(("good", "Accepted")),
-        Some(Some(false)) => Some(("bad", "Declined")),
-        Some(None) => Some(("", "Waiting for an answer")),
+        Some(Some(true)) => Some(("good", t("Accepted"))),
+        Some(Some(false)) => Some(("bad", t("Declined"))),
+        Some(None) => Some(("", t("Waiting for an answer"))),
         None => None,
     };
     rsx! {

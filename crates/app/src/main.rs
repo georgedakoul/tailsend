@@ -11,15 +11,18 @@ mod onboarding;
 mod platform;
 mod profile;
 mod receive;
+mod settings;
 mod share;
 mod support;
 mod widgets;
+mod words;
 
 use dioxus::prelude::*;
 use platform::State;
 use std::time::Duration;
 use tailsend_core::Link;
 use widgets::{Icon, Mark, Symbol};
+use words::t;
 
 static CSS: Asset = asset!("/assets/app.css");
 
@@ -30,6 +33,7 @@ pub enum Page {
     Profile,
     Support,
     /// Opened from another page, with a way back to it.
+    Settings,
     Create,
     Share(u64),
     /// A folder someone shared, at `Ui::link`.
@@ -125,13 +129,22 @@ fn App() -> Element {
             platform::sleep(Duration::from_millis(100)).await;
         }
     });
+    let language = use_memo(move || {
+        let chosen = ui.state.read().settings.language.clone();
+        words::speak(chosen.as_deref(), &platform::languages());
+        words::current().code
+    });
+    use_effect(move || platform::set_page_language(language()));
     rsx! {
         // On the web index.html has the title, and setting it here needs an `eval` the page forbids.
         if cfg!(target_os = "android") {
             document::Title { "TailSend" }
         }
         document::Stylesheet { href: CSS }
-        Screen {}
+        // Built anew when the language changes, because every text on it does.
+        for language in [language()] {
+            Screen { key: "{language}" }
+        }
     }
 }
 
@@ -167,10 +180,10 @@ fn Screen() -> Element {
                     }
                     Tabs { page }
                 },
-                Page::Create | Page::Share(_) | Page::Folder | Page::Person => rsx! {
+                Page::Settings | Page::Create | Page::Share(_) | Page::Folder | Page::Person => rsx! {
                     button { class: "quiet back", onclick: move |_| platform::go_back(),
                         Icon { symbol: Symbol::Back }
-                        "Back"
+                        {t("Back")}
                     }
                 },
             }
@@ -195,6 +208,9 @@ fn Screen() -> Element {
                 Page::Profile => rsx! {
                     profile::ProfilePage {}
                 },
+                Page::Settings => rsx! {
+                    settings::SettingsPage {}
+                },
                 Page::Support => rsx! {
                     support::Support {}
                 },
@@ -218,13 +234,13 @@ fn Screen() -> Element {
 fn Tabs(page: Page) -> Element {
     let ui = use_context::<Ui>();
     let tabs = [
-        (Page::Home, Symbol::Home, "Home"),
-        (Page::Friends, Symbol::People, "Friends"),
-        (Page::Profile, Symbol::Person, "Profile"),
-        (Page::Support, Symbol::Heart, "Support"),
+        (Page::Home, Symbol::Home, t("Home")),
+        (Page::Friends, Symbol::People, t("Friends")),
+        (Page::Profile, Symbol::Person, t("Profile")),
+        (Page::Support, Symbol::Heart, t("Support")),
     ];
     rsx! {
-        nav { class: "tabs", "aria-label": "Pages",
+        nav { class: "tabs", "aria-label": t("Pages"),
             // Google Play has its own rules for payments, so the Android app does not ask for support.
             for (tab , symbol , name) in tabs
                 .into_iter()

@@ -2,15 +2,16 @@ use crate::friends::Invited;
 use crate::platform::{self, Slot};
 use crate::support::Agree;
 use crate::widgets::{Files, FolderPicture, Icon, Symbol};
+use crate::words::{k, t};
 use crate::{Page, Ui, format};
 use dioxus::prelude::*;
 
 const DURATIONS: [(Option<u64>, &str); 5] = [
-    (None, "Until I stop it"),
-    (Some(1), "1 day"),
-    (Some(3), "3 days"),
-    (Some(7), "7 days"),
-    (Some(30), "30 days"),
+    (None, k("Until I stop it")),
+    (Some(1), k("1 day")),
+    (Some(3), k("3 days")),
+    (Some(7), k("7 days")),
+    (Some(30), k("30 days")),
 ];
 
 #[component]
@@ -21,8 +22,8 @@ pub fn Create() -> Element {
     if draft.files.is_empty() {
         return rsx! {
             section { class: "hero",
-                h1 { "New share" }
-                p { class: "lead", "Photos, videos, documents. Choose as many as you like." }
+                h1 { {t("New share")} }
+                p { class: "lead", {t("Photos, videos, documents. Choose as many as you like.")} }
                 Pick {}
             }
         };
@@ -30,12 +31,12 @@ pub fn Create() -> Element {
     let first = draft.files.iter().find_map(|file| file.preview.clone());
     let cover = draft.cover.clone().or(first).as_deref().map(str::to_owned);
     let total = format::size(draft.files.iter().map(|file| file.entry.size).sum());
-    let count = format::count(draft.files.len(), "file", "files");
+    let count = format::files(draft.files.len());
     rsx! {
         div { class: "editor",
             button {
                 class: "cover",
-                "aria-label": "Choose a folder picture",
+                "aria-label": t("Choose a folder picture"),
                 onclick: move |_| platform::pick_picture(Slot::Cover),
                 FolderPicture { src: cover }
                 span { class: "badge",
@@ -43,23 +44,23 @@ pub fn Create() -> Element {
                 }
             }
             div { class: "fields",
-                label { r#for: "share-name", "Name" }
+                label { r#for: "share-name", {t("Name")} }
                 // Setting the text on every key would race with fast typing.
                 input {
                     id: "share-name",
-                    placeholder: "Summer in Naxos",
+                    placeholder: t("Summer in Naxos"),
                     maxlength: "60",
                     autocomplete: "off",
                     initial_value: "{ui.state.peek().draft.name}",
                     oninput: move |event| platform::edit_draft(|draft| draft.name = event.value()),
                 }
                 if draft.cover.is_some() {
-                    button { class: "quiet small", onclick: move |_| platform::clear_picture(Slot::Cover), "Remove the picture" }
+                    button { class: "quiet small", onclick: move |_| platform::clear_picture(Slot::Cover), {t("Remove the picture")} }
                 }
             }
         }
         fieldset { class: "choices",
-            legend { "Keep it open" }
+            legend { {t("Keep it open")} }
             for (days , name) in DURATIONS {
                 label { key: "{name}",
                     input {
@@ -68,11 +69,11 @@ pub fn Create() -> Element {
                         checked: draft.days == days,
                         onchange: move |_| platform::edit_draft(|draft| draft.days = days),
                     }
-                    span { "{name}" }
+                    span { {t(name)} }
                 }
             }
         }
-        p { class: "muted", "You can close it earlier at any time." }
+        p { class: "muted", {t("You can close it earlier at any time.")} }
         Invited { chosen: draft.friends.clone(), on_change: move |(code, invited)| {
             platform::edit_draft(|draft| {
                 draft.friends.retain(|other| *other != code);
@@ -90,8 +91,8 @@ pub fn Create() -> Element {
         }
         Files { files: draft.files.clone(), on_remove: platform::remove }
         div { class: "dock",
-            button { class: "primary big", onclick: move |_| ui.replace(Page::Share(platform::start())), "Create link" }
-            Agree { action: "creating a link" }
+            button { class: "primary big", onclick: move |_| ui.replace(Page::Share(platform::start())), {t("Create link")} }
+            Agree {}
         }
     }
 }
@@ -107,7 +108,7 @@ fn Pick(#[props(default)] more: bool) -> Element {
     if !platform::has_gallery() {
         return rsx! {
             button { class: first, onclick: move |_| platform::pick(),
-                if more { "Add more" } else { "Choose files" }
+                if more { {t("Add more")} } else { {t("Choose files")} }
             }
         };
     }
@@ -115,9 +116,9 @@ fn Pick(#[props(default)] more: bool) -> Element {
         div { class: "row",
             button { class: first, onclick: move |_| platform::pick_media(),
                 Icon { symbol: Symbol::Picture }
-                "Gallery"
+                {t("Gallery")}
             }
-            button { class: second, onclick: move |_| platform::pick(), "Files" }
+            button { class: second, onclick: move |_| platform::pick(), {t("Files")} }
         }
     }
 }

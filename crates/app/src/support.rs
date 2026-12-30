@@ -1,5 +1,6 @@
 use crate::platform;
 use crate::widgets::{Icon, Symbol};
+use crate::words::t;
 use dioxus::prelude::*;
 
 pub const SOURCE: &str = "https://github.com/georgedakoul/tailsend";
@@ -16,18 +17,18 @@ pub fn Support() -> Element {
             span { class: "heart",
                 Icon { symbol: Symbol::Heart }
             }
-            h1 { "Support TailSend" }
+            h1 { {t("Support TailSend")} }
             p { class: "lead",
-                "TailSend is free, has no ads and keeps nothing about you. I build it in my own time. If it saves you some, you can help keep it going."
+                {t("TailSend is free, has no ads and keeps nothing about you. I build it in my own time. If it saves you some, you can help keep it going.")}
             }
-            button { class: "primary big", onclick: move |_| platform::open_page(SPONSOR), "Support me on GitHub" }
+            button { class: "primary big", onclick: move |_| platform::open_page(SPONSOR), {t("Support me on GitHub")} }
         }
         ul { class: "rows",
             li {
-                button { class: "link-row", onclick: move |_| platform::open_page(SOURCE), "Star the project on GitHub" }
+                button { class: "link-row", onclick: move |_| platform::open_page(SOURCE), {t("Star the project on GitHub")} }
             }
             li {
-                button { class: "link-row", onclick: move |_| platform::open_page(IDEAS), "Report a problem or suggest an idea" }
+                button { class: "link-row", onclick: move |_| platform::open_page(IDEAS), {t("Report a problem or suggest an idea")} }
             }
         }
     }
@@ -35,13 +36,18 @@ pub fn Support() -> Element {
 
 /// Stands beside every button that offers something to others.
 #[component]
-pub fn Agree(action: String) -> Element {
+pub fn Agree() -> Element {
+    // One sentence for translators, with the two links where the braces are.
+    let text = t("By going on you accept the {terms}. See {privacy}");
+    let (before, rest) = text.split_once("{terms}").unwrap_or((text, ""));
+    let (between, after) = rest.split_once("{privacy}").unwrap_or((rest, ""));
     rsx! {
         p { class: "agree",
-            "By {action} you accept the "
-            button { onclick: move |_| platform::open_page(TERMS), "Terms" }
-            ". See "
-            button { onclick: move |_| platform::open_page(PRIVACY), "Privacy" }
+            "{before}"
+            button { onclick: move |_| platform::open_page(TERMS), {t("Terms")} }
+            "{between}"
+            button { onclick: move |_| platform::open_page(PRIVACY), {t("Privacy")} }
+            "{after}"
         }
     }
 }

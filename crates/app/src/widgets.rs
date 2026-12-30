@@ -1,5 +1,6 @@
 use crate::format;
 use crate::platform::Picked;
+use crate::words::{t, tf};
 use dioxus::prelude::*;
 
 /// The logo: a dot, and the way out of it.
@@ -101,7 +102,7 @@ pub fn Files(files: Vec<Picked>, on_remove: Option<EventHandler<u64>>) -> Elemen
                     if let Some(on_remove) = on_remove {
                         button {
                             class: "corner",
-                            "aria-label": "Remove {file.entry.name}",
+                            "aria-label": tf("Remove {name}", &[("name", &file.entry.name)]),
                             onclick: move |_| on_remove.call(file.key),
                             "×"
                         }
@@ -126,7 +127,7 @@ pub fn Preview(name: String, mime: String, src: Option<String>) -> Element {
                 span { class: "kind", {format::extension(&name)} }
             }
             if mime.starts_with("video/") {
-                span { class: "play", "aria-label": "Video", role: "img", "▶\u{fe0e}" }
+                span { class: "play", "aria-label": t("Video"), role: "img", "▶\u{fe0e}" }
             }
         }
     }

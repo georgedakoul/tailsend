@@ -2,9 +2,11 @@
 
 use super::nearby::{noticed, signal_trouble};
 use super::{
-    DEPTH, Offered, Slot, add, data, friends, go_back, open_link, picture_of, restore, set_picture,
-    stop,
+    DEPTH, Offered, RUNTIME, Slot, add, data, friends, go_back, open_link, picture_of, reminders,
+    restore, set_picture, stop,
 };
+use crate::platform::Notice;
+use crate::words::{self, k, t};
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jint, jlong};
 use jni::{JNIEnv, JavaVM};
@@ -16,12 +18,18 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use tokio::sync::oneshot;
 
-pub const KEEP_OPEN: &str = "Links work until you stop them or their time is up. You can lock the phone, close TailSend, even restart.";
+pub const KEEP_OPEN: &str = k(
+    "Links work until you stop them or their time is up. You can lock the phone, close TailSend, even restart.",
+);
+pub const CAN_NOTIFY: bool = true;
+/// Now and then Android starts the process only to look for news, and then nobody is received.
+pub(super) const MEETS_AT_ONCE: bool = false;
 
 struct Android {
     vm: JavaVM,
     bridge: GlobalRef,
     folder: PathBuf,
+    languages: Vec<String>,
 }
 
 static ANDROID: OnceLock<Android> = OnceLock::new();
@@ -100,17 +108,67 @@ pub(super) fn shares_changed() {
     call("refresh", None);
 }
 
-/// Shows a message outside the app.
-/// The service already runs while there is something to run for.
-pub(super) fn met_friends() {}
+/// The languages of the phone, the preferred one first.
+pub fn languages() -> Vec<String> {
+    let known = ANDROID.get().map(|android| android.languages.clone());
+    known.unwrap_or_default()
+}
+
+/// Asks to show notifications at the moment they become useful, and plans to look for news.
+pub(super) fn met_friends(first: bool) {
+    if first {
+        call("askToNotify", None);
+    }
+    settings_changed();
+}
+
+/// There is something to look for while a kind of news from friends is wanted.
+pub(super) fn settings_changed() {
+    let wanted = {
+        let data = data();
+        let quiet = &data.state.settings.quiet;
+        let kinds = [Notice::Folders, Notice::Requests, Notice::TheirsEnds];
+        !data.state.book.code.is_empty() && kinds.iter().any(|kind| !quiet.contains(kind))
+    };
+    call(if wanted { "planNews" } else { "forgetNews" }, None);
+    // The notification of the open shares may have to change its language.
+    shares_changed();
+}
+
+pub fn may_notify() -> bool {
+    let answer =
+        with_bridge(|env, class| env.call_static_method(class, "mayNotify", "()Z", &[])?.z());
+    !matches!(answer, Some(Ok(false)))
+}
+
+/// Opens the page of the phone where notifications are allowed.
+pub fn allow_notices() {
+    call("allowNotices", None);
+}
+
 pub const CAN_WAIT: bool = false;
 pub fn waits() -> bool {
     false
 }
 pub fn set_waiting(_: bool) {}
 
-pub(super) fn notify(text: &str) {
-    call("notify", Some(text));
+pub(super) fn show_notice(kind: Notice, title: &str, hint: &str) {
+    // The phone has a switch for each of these too, by this name.
+    let (channel, name) = match kind {
+        Notice::Folders | Notice::Requests => ("friends", t("Friends")),
+        Notice::MineEnds | Notice::TheirsEnds => ("ends", t("Folders that close soon")),
+    };
+    let result = with_bridge(|env, class| {
+        let mut text = |text| env.new_string(text);
+        let texts = [text(channel)?, text(name)?, text(title)?, text(hint)?];
+        let arguments = texts.each_ref().map(|text| JValue::from(&**text));
+        let kind = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V";
+        env.call_static_method(class, "notify", kind, &arguments)
+            .map(drop)
+    });
+    if let Some(Err(error)) = result {
+        eprintln!("showing a notification: {error}");
+    }
 }
 
 /// Creates a file under a free name. Returns it with its place, for [`keep`] or [`discard`].
@@ -226,6 +284,7 @@ extern "system" fn Java_dev_dioxus_main_Bridge_attach(
     mut env: JNIEnv,
     bridge: JObject,
     folder: JString,
+    languages: JString,
 ) {
     let android = (|| {
         let class = env.get_object_class(&bridge)?;
@@ -233,12 +292,18 @@ extern "system" fn Java_dev_dioxus_main_Bridge_attach(
             vm: env.get_java_vm()?,
             bridge: env.new_global_ref(class)?,
             folder: String::from(env.get_string(&folder)?).into(),
+            languages: {
+                let tags = String::from(env.get_string(&languages)?);
+                tags.split(',').map(str::to_owned).collect()
+            },
         })
     })();
     if let Ok(android) = android
         && ANDROID.set(android).is_ok()
     {
         use_system_certificates();
+        // The window says so when it is there.
+        friends::set_visible(false);
         restore(true);
     }
 }
@@ -356,4 +421,24 @@ extern "system" fn Java_dev_dioxus_main_Bridge_signalTrouble(
     if let Ok(reason) = env.get_string(&reason) {
         signal_trouble(&String::from(reason));
     }
+}
+
+/// A text in the language of the app, for what Kotlin shows by itself.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_say(
+    mut env: JNIEnv,
+    _: JObject,
+    text: JString,
+    n: jint,
+) -> jni::sys::jstring {
+    let text = env.get_string(&text).map(String::from).unwrap_or_default();
+    let said = env.new_string(words::say(&text, n.max(0) as usize));
+    said.map_or(std::ptr::null_mut(), JString::into_raw)
+}
+
+/// Looks for news from friends and returns when that is done. Android calls it on its own thread.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_lookForNews(_: JNIEnv, _: JObject) {
+    RUNTIME.block_on(friends::look_for_news());
+    reminders::look();
 }

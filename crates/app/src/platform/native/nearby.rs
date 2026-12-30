@@ -7,6 +7,7 @@
 use super::friends::{self, meet};
 use super::road::{publish, withdraw};
 use super::{RUNTIME, change, data, system};
+use crate::words::t;
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,7 +52,7 @@ async fn be_visible(turn: u64) {
         };
         let (code, owner) = (Code::random(), owner_token());
         if !publish(&code, &owner, &address).await {
-            return trouble(turn, "TailSend could not reach the internet.");
+            return trouble(turn, t("TailSend could not reach the internet."));
         }
         if is_current(turn)
             && let Err(reason) = system::start_signal(service(&code)).await

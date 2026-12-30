@@ -1,6 +1,7 @@
 use crate::friends::Answers;
 use crate::platform::{self, Hosting};
 use crate::widgets::{Files, FolderPicture};
+use crate::words::{n_of, t};
 use crate::{Ui, format};
 use dioxus::prelude::*;
 use qrcode::{QrCode, render::svg};
@@ -14,9 +15,9 @@ pub fn SharePage(id: u64) -> Element {
     let Some(share) = state.shares.iter().find(|share| share.id == id).cloned() else {
         return rsx! {
             section { class: "hero",
-                h1 { "This share has ended" }
-                p { class: "lead", "Its link no longer works." }
-                button { class: "primary big", onclick: move |_| platform::go_back(), "Back to your shares" }
+                h1 { {t("This share has ended")} }
+                p { class: "lead", {t("Its link no longer works.")} }
+                button { class: "primary big", onclick: move |_| platform::go_back(), {t("Back to your shares")} }
             }
         };
     };
@@ -24,7 +25,7 @@ pub fn SharePage(id: u64) -> Element {
     let cover = share.cover.clone().or(first).as_deref().map(str::to_owned);
     let time = match share.ends {
         Some(ends) => format::time_left(ends, platform::now_ms()),
-        None => "Until you stop it".into(),
+        None => t("Until you stop it").into(),
     };
     rsx! {
         section { class: "open",
@@ -33,55 +34,55 @@ pub fn SharePage(id: u64) -> Element {
                 div {
                     h1 { class: "name", "{share.name}" }
                     p { class: "muted",
-                        {format::count(share.files.len(), "file", "files")}
-                        ", {format::size(share.size())}"
+                        "{format::files(share.files.len())}, {format::size(share.size())}"
                     }
                 }
             }
             match share.hosting.clone() {
                 Hosting::Opening => rsx! {
                     i { class: "spinner" }
-                    p { class: "status", role: "status", "Creating your link" }
+                    p { class: "status", role: "status", {t("Creating your link")} }
                 },
                 Hosting::Failed(reason) => rsx! {
                     p { class: "notice bad", role: "alert",
-                        "The share could not open. Check your connection and try again. ({reason})"
+                        {t("The share could not open. Check your connection and try again.")}
+                        " ({reason})"
                     }
-                    button { class: "primary", onclick: move |_| platform::retry(id), "Try again" }
+                    button { class: "primary", onclick: move |_| platform::retry(id), {t("Try again")} }
                 },
                 Hosting::Open(link) => rsx! {
-                    LinkCard { link, status: "Your share is open" }
+                    LinkCard { link, status: t("Your share is open") }
                     dl { class: "facts",
                         div {
-                            dt { "Here now" }
-                            dd { {format::count(share.traffic.guests, "person", "people")} }
+                            dt { {t("Here now")} }
+                            dd { {n_of(share.traffic.guests, "1 person|{n} people")} }
                         }
                         div {
-                            dt { "Sent" }
+                            dt { {t("Sent")} }
                             dd { {format::size(share.traffic.sent)} }
                         }
                         div {
-                            dt { "Open" }
+                            dt { {t("Open")} }
                             dd { "{time}" }
                         }
                     }
-                    p { class: "notice", {platform::KEEP_OPEN} }
+                    p { class: "notice", {t(platform::KEEP_OPEN)} }
                 },
             }
             if stopping() {
-                div { class: "row", role: "group", "aria-label": "Close this share?",
+                div { class: "row", role: "group", "aria-label": t("Close this share?"),
                     button {
                         class: "danger",
                         onclick: move |_| {
                             platform::stop(id);
                             platform::go_back();
                         },
-                        "Close the link"
+                        {t("Close the link")}
                     }
-                    button { class: "secondary", onclick: move |_| stopping.set(false), "Keep it open" }
+                    button { class: "secondary", onclick: move |_| stopping.set(false), {t("Keep it open")} }
                 }
             } else {
-                button { class: "quiet bad", onclick: move |_| stopping.set(true), "Stop sharing" }
+                button { class: "quiet bad", onclick: move |_| stopping.set(true), {t("Stop sharing")} }
             }
         }
         Answers { id }
@@ -112,7 +113,7 @@ pub fn LinkCard(link: String, status: Option<String>) -> Element {
             }
         }
         if let Ok(svg) = &*qr.read() {
-            div { class: "qr", role: "img", "aria-label": "QR code of the link", dangerous_inner_html: "{svg}" }
+            div { class: "qr", role: "img", "aria-label": t("QR code of the link"), dangerous_inner_html: "{svg}" }
         }
         p { class: "link", "{shown}" }
         div { class: "row",
@@ -126,10 +127,10 @@ pub fn LinkCard(link: String, status: Option<String>) -> Element {
                         copied.set(false);
                     });
                 },
-                span { "aria-live": "polite", if copied() { "Copied" } else { "Copy link" } }
+                span { "aria-live": "polite", if copied() { {t("Copied")} } else { {t("Copy link")} } }
             }
             if platform::can_share() {
-                button { class: "secondary", onclick: move |_| platform::share_link(&link), "Share" }
+                button { class: "secondary", onclick: move |_| platform::share_link(&link), {t("Share")} }
             }
         }
     }

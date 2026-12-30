@@ -1,6 +1,7 @@
 use crate::friends::{SharedWithMe, has_folders};
 use crate::platform::{self, Hosting, Share};
 use crate::widgets::{FolderPicture, Icon, Symbol};
+use crate::words::{n_of, t, tf};
 use crate::{Page, Ui, format};
 use dioxus::prelude::*;
 
@@ -14,18 +15,18 @@ pub fn Home() -> Element {
         };
     }
     let count = match state.shares.len() {
-        0 => "No open shares".into(),
-        n => format::count(n, "open share", "open shares"),
+        0 => t("No open shares").into(),
+        n => n_of(n, "1 open share|{n} open shares"),
     };
     rsx! {
         div { class: "row between heading",
             div {
-                p { class: "muted", "Hi, {state.profile.name}" }
+                p { class: "muted", {tf("Hi, {name}", &[("name", &state.profile.name)])} }
                 h1 { "{count}" }
             }
             button { class: "primary", onclick: move |_| ui.open(Page::Create),
                 Icon { symbol: Symbol::Plus }
-                "New share"
+                {t("New share")}
             }
         }
         ul { class: "folders",
@@ -34,7 +35,7 @@ pub fn Home() -> Element {
             }
         }
         if !state.shares.is_empty() {
-            p { class: "notice", {platform::KEEP_OPEN} }
+            p { class: "notice", {t(platform::KEEP_OPEN)} }
         }
         SharedWithMe {}
     }
@@ -46,7 +47,7 @@ fn Folder(share: Share) -> Element {
     let id = share.id;
     let first = share.files.iter().find_map(|file| file.preview.clone());
     let cover = share.cover.clone().or(first).as_deref().map(str::to_owned);
-    let files = format::count(share.files.len(), "file", "files");
+    let files = format::files(share.files.len());
     rsx! {
         li {
             button { class: "folder-card", onclick: move |_| ui.open(Page::Share(id)),
@@ -55,19 +56,19 @@ fn Folder(share: Share) -> Element {
                 span { class: "muted", "{files}, {format::size(share.size())}" }
                 span { class: "muted state",
                     match share.hosting {
-                        Hosting::Opening => rsx! { "Opening…" },
+                        Hosting::Opening => rsx! { {t("Opening…")} },
                         Hosting::Failed(_) => rsx! {
                             i { class: "dot bad" }
-                            "Could not open"
+                            {t("Could not open")}
                         },
                         Hosting::Open(_) => rsx! {
                             i { class: "dot" }
                             if share.traffic.guests > 0 {
-                                {format::count(share.traffic.guests, "person here", "people here")}
+                                {n_of(share.traffic.guests, "1 person here|{n} people here")}
                             } else if let Some(ends) = share.ends {
                                 {format::time_left(ends, platform::now_ms())}
                             } else {
-                                "Open"
+                                {t("Open")}
                             }
                         },
                     }
@@ -83,31 +84,31 @@ fn Welcome(unfinished: bool) -> Element {
     let points = [
         (
             Symbol::Upload,
-            "Any size",
-            "Long videos, whole albums, full quality. Nothing is compressed.",
+            t("Any size"),
+            t("Long videos, whole albums, full quality. Nothing is compressed."),
         ),
         (
             Symbol::Lock,
-            "Straight from you",
-            "Files stay on this device and travel end-to-end encrypted.",
+            t("Straight from you"),
+            t("Files stay on this device and travel end-to-end encrypted."),
         ),
         (
             Symbol::People,
-            "One short link",
-            "People open it in their browser. They install nothing.",
+            t("One short link"),
+            t("People open it in their browser. They install nothing."),
         ),
     ];
     rsx! {
         section { class: "hero welcome",
             Art {}
-            h1 { "Send files of any size" }
+            h1 { {t("Send files of any size")} }
             p { class: "lead",
-                "Put them in a folder, send the link, and close it whenever you like."
+                {t("Put them in a folder, send the link, and close it whenever you like.")}
             }
             div { class: "row",
                 button { class: "primary big", onclick: move |_| ui.open(Page::Create),
                     Icon { symbol: Symbol::Plus }
-                    if unfinished { "Continue your share" } else { "New share" }
+                    if unfinished { {t("Continue your share")} } else { {t("New share")} }
                 }
                 button {
                     class: "quiet",
@@ -115,7 +116,7 @@ fn Welcome(unfinished: bool) -> Element {
                         let mut introducing = ui.introducing;
                         introducing.set(true);
                     },
-                    "How it works"
+                    {t("How it works")}
                 }
             }
         }

@@ -6,6 +6,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -18,6 +22,7 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.ContentValues
@@ -36,6 +41,7 @@ import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.system.Os
 import android.system.OsConstants
 import android.util.Size
@@ -53,6 +59,7 @@ import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.concurrent.thread
 import java.util.UUID
 import java.util.concurrent.Executors
 import dev.koulouris.tailsend.R
@@ -80,7 +87,7 @@ class MainActivity : WryActivity() {
     private val askForBluetooth =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
             if (answers.values.all { it }) Nearby.start(this)
-            else Bridge.signalTrouble("TailSend may not use Bluetooth. You can allow it in the phone's settings.")
+            else Bridge.signalTrouble(Bridge.say("TailSend may not use Bluetooth. You can allow it in the phone's settings."))
         }
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // The open share said so before it was allowed to.
@@ -178,10 +185,13 @@ object Bridge {
     fun start(context: Context) {
         if (::context.isInitialized) return
         this.context = context.applicationContext
-        attach(context.filesDir.path)
+        val languages = context.resources.configuration.locales
+        attach(context.filesDir.path, (0 until languages.size()).joinToString(",") { languages[it].toLanguageTag() })
     }
 
-    private external fun attach(folder: String)
+    private external fun attach(folder: String, languages: String)
+    external fun say(text: String, n: Int = 1): String
+    external fun lookForNews()
     private external fun picked(
         uri: String, descriptor: Int, name: String, mime: String, size: Long, thumb: ByteArray?
     )
@@ -225,22 +235,38 @@ object Bridge {
 
     @JvmStatic fun stopSignal() = onScreen { Nearby.stop() }
 
-    @JvmStatic fun notify(text: String) {
+    @JvmStatic fun askToNotify() = onScreen { askToNotify() }
+
+    @JvmStatic fun mayNotify(): Boolean =
+        context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+    @JvmStatic fun allowNotices() = onScreen {
+        startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        )
+    }
+
+    @JvmStatic fun planNews() = NewsJob.plan(context)
+
+    @JvmStatic fun forgetNews() = NewsJob.forget(context)
+
+    @JvmStatic fun notify(channel: String, channelName: String, title: String, text: String) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel("friends", "Friends", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_DEFAULT)
         )
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val message = Notification.Builder(context, "friends")
+        val message = Notification.Builder(context, channel)
             .setSmallIcon(Icon.createWithResource(context, R.drawable.ic_share))
-            .setContentTitle(text)
-            .setContentText("Open TailSend to answer.")
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        manager.notify(text.hashCode(), message)
+        manager.notify(title.hashCode(), message)
     }
 
     /**
@@ -420,7 +446,7 @@ object Nearby {
         }
 
         override fun onScanFailed(errorCode: Int) {
-            Bridge.signalTrouble("Bluetooth did not start ($errorCode). Turn it off and on, then try again.")
+            Bridge.signalTrouble(Bridge.say("Bluetooth did not start. Turn it off and on, then try again.") + " ($errorCode)")
         }
     }
 
@@ -429,7 +455,7 @@ object Nearby {
         stop()
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null || !adapter.isEnabled) {
-            Bridge.signalTrouble("Bluetooth is off. Turn it on, then try again.")
+            Bridge.signalTrouble(Bridge.say("Bluetooth is off. Turn it on, then try again."))
             return
         }
         bluetooth = adapter
@@ -508,7 +534,7 @@ class ShareService : Service() {
     }
 
     private fun notification(): Notification {
-        val channel = NotificationChannel("share", "Open shares", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel("share", Bridge.say("Open shares"), NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -520,13 +546,13 @@ class ShareService : Service() {
         val count = Bridge.count()
         return Notification.Builder(this, "share")
             .setSmallIcon(icon)
-            .setContentTitle(if (count == 1) "Your share is open" else "$count shares are open")
-            .setContentText("Anyone with the link can save the files.")
+            .setContentTitle(Bridge.say("Your share is open|{n} shares are open", count))
+            .setContentText(Bridge.say("Anyone with the link can save the files."))
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior31()
-            .addAction(Notification.Action.Builder(icon, if (count == 1) "Stop" else "Stop all", stop).build())
+            .addAction(Notification.Action.Builder(icon, if (count == 1) Bridge.say("Stop") else Bridge.say("Stop all"), stop).build())
             .build()
     }
 
@@ -547,5 +573,41 @@ class RestartReceiver : BroadcastReceiver() {
         if (!shares.isNullOrEmpty()) {
             context.startForegroundService(Intent(context, ShareService::class.java))
         }
+    }
+}
+
+/**
+ * Looks for news from friends now and then while the app is closed. No server knows who is friends
+ * with whom, so none could tell the phone. Android decides when, at most every 15 minutes.
+ */
+class NewsJob : JobService() {
+    override fun onStartJob(job: JobParameters): Boolean {
+        Bridge.start(this)
+        thread {
+            Bridge.lookForNews()
+            jobFinished(job, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(job: JobParameters) = false
+
+    companion object {
+        private const val ID = 2
+
+        fun plan(context: Context) {
+            val jobs = context.getSystemService(JobScheduler::class.java)
+            // Planning it again would start the wait from the beginning.
+            if (jobs.getPendingJob(ID) != null) return
+            jobs.schedule(
+                JobInfo.Builder(ID, ComponentName(context, NewsJob::class.java))
+                    .setPeriodic(JobInfo.getMinPeriodMillis())
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true)
+                    .build()
+            )
+        }
+
+        fun forget(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(ID)
     }
 }

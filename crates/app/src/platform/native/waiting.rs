@@ -1,9 +1,12 @@
 //! Hears from friends while the window is closed: a small process without a window, which starts with
 //! the computer and makes room as soon as a window opens.
 
+use super::super::Notice;
 use super::folder;
 #[cfg(feature = "desktop")]
 use super::{REQUESTS, claim_folder, restore};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::words::t;
 use std::path::PathBuf;
 #[cfg(any(feature = "desktop", target_os = "linux"))]
 use std::process::{Command, Stdio};
@@ -30,11 +33,11 @@ pub fn set_waiting(on: bool) {
     if let Err(error) = changed {
         eprintln!("changing what happens while closed: {error}");
     }
-    met_friends();
+    met_friends(false);
 }
 
 /// There is someone to hear from, so from now on this starts with the computer.
-pub fn met_friends() {
+pub fn met_friends(_: bool) {
     // A test with its own folder must not change how the computer starts.
     if std::env::var_os("TAILSEND_DATA").is_some() {
         return;
@@ -145,8 +148,8 @@ fn start_with_computer(program: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     if first {
         let _ = show(
-            "TailSend tells you here",
-            "when a friend sends you something.",
+            t("TailSend tells you here"),
+            t("When a friend sends you something."),
         );
     }
     Ok(())
@@ -222,11 +225,9 @@ fn plain(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-const HINT: &str = "Open TailSend to accept or decline.";
-
 /// Shows a notification that opens the window when it is clicked.
-pub fn notify(text: &str) {
-    if let Err(error) = show(text, HINT) {
+pub fn show_notice(_: Notice, title: &str, hint: &str) {
+    if let Err(error) = show(title, hint) {
         eprintln!("showing a notification: {error}");
     }
 }
@@ -278,7 +279,7 @@ fn show(text: &str, hint: &str) -> Result<(), dbus::Error> {
         "/org/freedesktop/Notifications",
         Duration::from_secs(5),
     );
-    let actions = vec!["default", "Open"];
+    let actions = vec!["default", t("Open TailSend")];
     let content = ("TailSend", 0u32, "", text, hint, actions, hints, -1i32);
     let (id,): (u32,) = desktop.method_call(NAME, "Notify", content)?;
     let _ = shown.set(id);

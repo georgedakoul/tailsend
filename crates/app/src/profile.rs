@@ -1,6 +1,7 @@
 use crate::platform::{self, Slot};
 use crate::widgets::{Avatar, Icon, Symbol};
-use crate::{Ui, support};
+use crate::words::t;
+use crate::{Page, Ui, support};
 use dioxus::prelude::*;
 
 #[component]
@@ -12,13 +13,16 @@ pub fn ProfilePage() -> Element {
             PhotoButton {}
             NameField {}
             if profile.photo.is_some() {
-                button { class: "quiet small", onclick: move |_| platform::clear_picture(Slot::Photo), "Remove the photo" }
+                button { class: "quiet small", onclick: move |_| platform::clear_picture(Slot::Photo), {t("Remove the photo")} }
             }
             p { class: "notice",
-                "People who open your links see this name and photo. It is kept only on this device."
+                {t("People who open your links see this name and photo. It is kept only on this device.")}
             }
         }
         ul { class: "rows",
+            li {
+                button { class: "link-row", onclick: move |_| ui.open(Page::Settings), {t("Settings")} }
+            }
             li {
                 button {
                     class: "link-row",
@@ -26,14 +30,14 @@ pub fn ProfilePage() -> Element {
                         let mut introducing = ui.introducing;
                         introducing.set(true);
                     },
-                    "How it works"
+                    {t("How it works")}
                 }
             }
             for (name , url) in [
-                ("Privacy policy", support::PRIVACY),
-                ("Terms of use", support::TERMS),
-                ("Report a problem or a person", support::REPORT),
-                ("Source code", support::SOURCE),
+                (t("Privacy policy"), support::PRIVACY),
+                (t("Terms of use"), support::TERMS),
+                (t("Report a problem or a person"), support::REPORT),
+                (t("Source code"), support::SOURCE),
             ] {
                 li { key: "{name}",
                     button { class: "link-row", onclick: move |_| platform::open_page(url), "{name}" }
@@ -50,7 +54,7 @@ pub fn PhotoButton() -> Element {
     rsx! {
         button {
             class: "cover photo",
-            "aria-label": "Choose your photo",
+            "aria-label": t("Choose your photo"),
             onclick: move |_| platform::pick_picture(Slot::Photo),
             Avatar { name: profile.name.clone(), photo: profile.photo.as_deref().map(str::to_owned) }
             span { class: "badge",
@@ -66,7 +70,7 @@ pub fn NameField() -> Element {
     let name = use_hook(|| ui.state.peek().profile.name.clone());
     rsx! {
         div { class: "fields",
-            label { r#for: "my-name", "Your name" }
+            label { r#for: "my-name", {t("Your name")} }
             input {
                 id: "my-name",
                 maxlength: "40",

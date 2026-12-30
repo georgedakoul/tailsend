@@ -1,8 +1,12 @@
 //! What survives the process: one folder per share, and the profile. The keys of the shares are in
 //! it, so it lies where only this app, or on a PC only this user, can read it.
 
-use super::{Hosting, Offered, PICTURE, Picked, Profile, Share, folder, picture_of, reopen};
+use super::{
+    Hosting, Offered, PICTURE, Picked, Profile, Settings, Share, folder, picture_of, reopen,
+};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use tailcat::PrivateKey;
 use tailsend_core::bridge::Traffic;
@@ -182,4 +186,33 @@ pub fn write_profile(profile: &Profile) {
     if let Err(error) = write_whole(folder.join("profile.json"), &json) {
         eprintln!("saving the profile: {error}");
     }
+}
+
+fn read<T: DeserializeOwned + Default>(name: &str) -> T {
+    let read = || serde_json::from_slice(&std::fs::read(folder()?.join(name)).ok()?).ok();
+    read().unwrap_or_default()
+}
+
+fn write(name: &str, what: &impl Serialize) {
+    let Some(folder) = folder() else { return };
+    let json = serde_json::to_vec(what).expect("plain data always serializes");
+    if let Err(error) = write_whole(folder.join(name), &json) {
+        eprintln!("saving {name}: {error}");
+    }
+}
+
+pub fn read_settings() -> Settings {
+    read("settings.json")
+}
+
+pub fn write_settings(settings: &Settings) {
+    write("settings.json", settings);
+}
+
+pub fn read_told() -> BTreeSet<String> {
+    read("told.json")
+}
+
+pub fn write_told(told: &BTreeSet<String>) {
+    write("told.json", told);
 }

@@ -5,6 +5,7 @@ mod waiting;
 
 use super::nearby::noticed;
 use super::{Offered, RUNTIME, Slot, add, open_link, picture_of, restore, set_picture};
+use crate::words::{k, t};
 use dioxus::prelude::spawn;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage};
@@ -16,7 +17,12 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tailsend_core::{APP_SCHEME, numbered};
 
-pub const KEEP_OPEN: &str = "Links work while TailSend is open and this computer is awake. Close it and they pause, then return with the same link when you open it again.";
+pub const KEEP_OPEN: &str = k(
+    "Links work while TailSend is open and this computer is awake. Close it and they pause, then return with the same link when you open it again.",
+);
+pub const CAN_NOTIFY: bool = true;
+/// A window or the process that waits for friends: both are here to hear from them.
+pub(super) const MEETS_AT_ONCE: bool = true;
 const THUMB_SIDE: u32 = 480;
 
 static FOLDER: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
@@ -280,8 +286,39 @@ pub(super) fn reopen(path: &str) -> Option<File> {
     File::open(path).ok()
 }
 
-pub(super) fn notify(text: &str) {
-    waiting::notify(text);
+pub(super) use waiting::show_notice;
+
+/// Each system has its own switch for that, and says so itself.
+pub fn may_notify() -> bool {
+    true
+}
+
+pub fn allow_notices() {}
+pub(super) fn settings_changed() {}
+
+/// The languages of the system, the preferred one first.
+pub fn languages() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        // LANGUAGE may name several.
+        ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .flat_map(|value| value.split(':').map(str::to_owned).collect::<Vec<_>>())
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let languages = objc2_foundation::NSLocale::preferredLanguages();
+        languages.iter().map(|tag| tag.to_string()).collect()
+    }
+    #[cfg(windows)]
+    {
+        let languages = windows::System::UserProfile::GlobalizationPreferences::Languages();
+        languages.map_or(Vec::new(), |tags| {
+            tags.into_iter().map(|tag| tag.to_string()).collect()
+        })
+    }
 }
 
 pub const CAN_WAIT: bool = true;
@@ -354,7 +391,7 @@ pub fn pick() {
 pub fn pick_picture(slot: Slot) {
     let dialog = AsyncFileDialog::new()
         .add_filter(
-            "Pictures",
+            t("Pictures"),
             &["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"],
         )
         .pick_file();
@@ -445,13 +482,13 @@ pub(super) async fn start_signal(service: [u8; 16]) -> Result<(), String> {
     use futures_util::StreamExt;
 
     stop_signal();
-    const OFF: &str = "Bluetooth is off, or this computer has none.";
+    let off = t("Bluetooth is off, or this computer has none.");
     let manager = btleplug::platform::Manager::new().await;
-    let adapters = manager.map_err(|_| OFF)?.adapters().await;
-    let adapter = adapters.map_err(|_| OFF)?.into_iter().next().ok_or(OFF)?;
-    let mut heard = adapter.events().await.map_err(|_| OFF)?;
+    let adapters = manager.map_err(|_| off)?.adapters().await;
+    let adapter = adapters.map_err(|_| off)?.into_iter().next().ok_or(off)?;
+    let mut heard = adapter.events().await.map_err(|_| off)?;
     let scan = adapter.start_scan(ScanFilter::default()).await;
-    scan.map_err(|error| format!("{OFF} ({error})"))?;
+    scan.map_err(|error| format!("{off} ({error})"))?;
 
     let task = RUNTIME.spawn(async move {
         // The events are about readable data, which a signal does not have.

@@ -1,4 +1,5 @@
 use super::{Draft, Heard, Hosting, Picked, Picture, Profile, Share, Slot, State};
+use crate::words::k;
 use js_sys::{Array, Function, Promise, Reflect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -14,7 +15,10 @@ use web_sys::{
 };
 
 pub const KEEP_OPEN: &str =
-    "Your links work while this page is open and the screen is on. Close the page and they end.";
+    k("Your links work while this page is open and the screen is on. Close the page and they end.");
+const SETTINGS: &str = "tailsend-settings";
+/// A page hears nothing once it is closed, and an open one shows everything itself.
+pub const CAN_NOTIFY: bool = false;
 const INTRODUCED: &str = "tailsend-introduced";
 const NAME: &str = "tailsend-name";
 const PHOTO: &str = "tailsend-photo";
@@ -67,6 +71,8 @@ fn remembered() -> Data {
     book.mine.clear();
     data.state.book = book;
     data.state.profile = profile;
+    let settings = read(SETTINGS).and_then(|json| serde_json::from_str(&json).ok());
+    data.state.settings = settings.unwrap_or_default();
     data
 }
 
@@ -492,6 +498,31 @@ pub fn pick_media() {
 
 pub fn waits() -> bool {
     false
+}
+
+pub fn may_notify() -> bool {
+    true
+}
+
+pub fn allow_notices() {}
+
+pub fn change_settings(update: impl FnOnce(&mut super::Settings)) {
+    change(|data| update(&mut data.state.settings));
+    let settings = serde_json::to_string(&state().settings);
+    remember(SETTINGS, &settings.expect("settings always serialize"));
+}
+
+/// The languages of the browser, the preferred one first.
+pub fn languages() -> Vec<String> {
+    let tags = window().navigator().languages();
+    tags.iter().filter_map(|tag| tag.as_string()).collect()
+}
+
+pub fn set_page_language(code: &str) {
+    let page = window().document().and_then(|page| page.document_element());
+    if let Some(page) = page {
+        let _ = page.set_attribute("lang", code);
+    }
 }
 
 pub fn set_waiting(_: bool) {}

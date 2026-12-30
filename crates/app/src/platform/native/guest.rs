@@ -3,6 +3,7 @@
 use super::road::{Stream, dial};
 use super::{RUNTIME, now_ms, picture_of, system};
 use base64::Engine;
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Result, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +31,7 @@ struct Visit {
     link: Link,
     folder: Mutex<Folder>,
     kept: Mutex<Kept>,
+    saved: Mutex<BTreeSet<usize>>,
     browse: UnboundedSender<Want>,
     /// Counts saves, so that a cancelled one can notice it is no longer current.
     save: AtomicU64,
@@ -53,6 +55,7 @@ pub fn open_folder(link: &Link) {
         link: link.clone(),
         folder: Mutex::default(),
         kept: Mutex::default(),
+        saved: Mutex::default(),
         browse,
         save: AtomicU64::new(0),
     });
@@ -221,6 +224,13 @@ async fn save_all(visit: Arc<Visit>, current: u64, ids: Vec<usize>, to: Destinat
         let result = save_one(&visit, current, id, &entry, to.as_deref(), &mut client).await;
         if visit.save.load(Ordering::Relaxed) != current {
             return;
+        }
+        if result.is_ok() {
+            let mut saved = lock(&visit.saved);
+            saved.insert(id);
+            if saved.len() == lock(&visit.folder).files.len() {
+                super::reminders::saved_all(&visit.link);
+            }
         }
         visit.tell(match result {
             Ok(()) => Heard::Saved(id),

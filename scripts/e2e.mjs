@@ -224,6 +224,30 @@ expected["Sunset.jpg"] = sha("");
 assert.deepEqual(saved, expected);
 console.log(`folder save: ${megabytes} MB in ${seconds.toFixed(1)} s, including 1.5 s offline`);
 
+// The page speaks the language of the browser, and another one when asked to.
+const greek = await browser.newContext({ locale: "el-GR", viewport: phone, deviceScaleFactor: 2 });
+const reader = await greek.newPage();
+reader.on("pageerror", (error) => errors.push(String(error)));
+await reader.goto(origin + "/" + new URL(link).hash);
+await reader.getByText("5 αρχεία").waitFor({ timeout: 60_000 });
+await shot(reader, "greek-received");
+await reader.goto(origin);
+await reader.getByRole("button", { name: "Παράλειψη" }).click();
+await shot(reader, "greek-home");
+await reader.getByRole("button", { name: "Φίλοι" }).click();
+await shot(reader, "greek-friends");
+await reader.getByRole("button", { name: "Προφίλ" }).click();
+await shot(reader, "greek-profile");
+await reader.getByRole("button", { name: "Ρυθμίσεις" }).click();
+await reader.getByLabel("Γλώσσα").waitFor();
+await shot(reader, "greek-settings");
+await reader.getByLabel("Γλώσσα").selectOption("de");
+await reader.getByRole("heading", { name: "Einstellungen" }).waitFor();
+assert.equal(await reader.locator("html").getAttribute("lang"), "de");
+await reader.reload();
+await reader.getByRole("button", { name: "Profil" }).waitFor();
+await greek.close();
+
 const desktop = await open(origin + "/" + new URL(link).hash, { width: 1280, height: 800 });
 await desktop.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 60_000 });
 await shot(desktop, "desktop");

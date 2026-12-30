@@ -3,6 +3,7 @@
 use crate::format;
 use crate::platform::{self, Destination, Heard, VIEW_LIMIT};
 use crate::widgets::{Avatar, FolderPicture, Preview};
+use crate::words::{k, n_of, t, tf};
 use dioxus::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
@@ -75,17 +76,17 @@ pub fn Receive(link: String) -> Element {
                 Contact::Connecting => rsx! {
                     section { class: "hero", "aria-live": "polite",
                         i { class: "spinner" }
-                        h1 { "Connecting" }
-                        p { class: "lead", "Reaching the sender's device." }
+                        h1 { {t("Connecting")} }
+                        p { class: "lead", {t("Reaching the sender's device.")} }
                     }
                 },
                 Contact::Unreachable => rsx! {
                     section { class: "hero", "aria-live": "polite",
-                        h1 { "This share is not open" }
+                        h1 { {t("This share is not open")} }
                         p { class: "lead",
-                            "The sender closed it or their device is offline. Ask them to open TailSend, then try again."
+                            {t("The sender closed it or their device is offline. Ask them to open TailSend, then try again.")}
                         }
-                        button { class: "primary big", onclick: move |_| retry(), "Try again" }
+                        button { class: "primary big", onclick: move |_| retry(), {t("Try again")} }
                     }
                 },
                 Contact::Connected => rsx! {
@@ -97,7 +98,7 @@ pub fn Receive(link: String) -> Element {
                     }
                     // The website has this at the bottom of the page.
                     if !cfg!(target_arch = "wasm32") {
-                        button { class: "quiet small report", onclick: move |_| platform::open_page(crate::support::REPORT), "Report this folder" }
+                        button { class: "quiet small report", onclick: move |_| platform::open_page(crate::support::REPORT), {t("Report this folder")} }
                     }
                     Dock { visit }
                 },
@@ -209,9 +210,12 @@ fn Heading(visit: Visit) -> Element {
     let selected = chosen.read().len();
     let total = format::size(visit.size_of(&visit.wanted()));
     let count = if selected == 0 {
-        format::count(all, "file", "files")
+        format::files(all)
     } else {
-        format!("{selected} of {all} selected")
+        tf(
+            "{n} of {all} selected",
+            &[("n", &selected.to_string()), ("all", &all.to_string())],
+        )
     };
     let about = about.read();
     let name = Some(display_name(&about.name)).filter(|name| !name.is_empty());
@@ -224,7 +228,7 @@ fn Heading(visit: Visit) -> Element {
         div { class: "title-row",
             FolderPicture { src: cover }
             div {
-                h1 { class: "name", {name.unwrap_or("Shared files".into())} }
+                h1 { class: "name", {name.unwrap_or(t("Shared files").into())} }
                 if let Some(sender) = &about.sender {
                     p { class: "sender",
                         Avatar { name: display_name(&sender.name), photo: sender.photo.as_deref().and_then(picture_url) }
@@ -251,7 +255,7 @@ fn Heading(visit: Visit) -> Element {
                             chosen.set((0..all).collect());
                         }
                     },
-                    if selected == all { "Select none" } else { "Select all" }
+                    if selected == all { {t("Select none")} } else { {t("Select all")} }
                 }
             }
         }
@@ -277,7 +281,7 @@ fn Tile(visit: Visit, id: usize, entry: Entry) -> Element {
         li { class: if picked { "tile picked" } else { "tile" },
             button {
                 class: "face",
-                "aria-label": if is_picture { "View {name}" } else { "Select {name}" },
+                "aria-label": if is_picture { tf("View {name}", &[("name", &name)]) } else { tf("Select {name}", &[("name", &name)]) },
                 onclick: move |_| if is_picture { view(visit, id) } else { toggle() },
                 Preview { name: name.clone(), mime: entry.mime.clone(), src }
             }
@@ -285,7 +289,7 @@ fn Tile(visit: Visit, id: usize, entry: Entry) -> Element {
                 class: "corner check",
                 role: "checkbox",
                 "aria-checked": picked,
-                "aria-label": "Select {name}",
+                "aria-label": tf("Select {name}", &[("name", &name)]),
                 onclick: move |_| toggle(),
                 if picked { "✓" }
             }
@@ -347,20 +351,20 @@ fn Viewer(visit: Visit, id: usize) -> Element {
             },
             div { class: "row between",
                 span { class: "name", "{name}" }
-                button { class: "round", "aria-label": "Close", onclick: move |_| viewing.set(None), "×" }
+                button { class: "round", "aria-label": t("Close"), onclick: move |_| viewing.set(None), "×" }
             }
             div { class: "stage",
                 if let Some(src) = src {
                     img { src, alt: "{name}" }
                 }
                 if loading {
-                    i { class: "spinner", role: "status", "aria-label": "Loading full quality" }
+                    i { class: "spinner", role: "status", "aria-label": t("Loading full quality") }
                 }
             }
             div { class: "row between",
                 button {
                     class: "round",
-                    "aria-label": "Previous",
+                    "aria-label": t("Previous"),
                     disabled: before.is_none(),
                     onclick: move |_| if let Some(id) = before { view(visit, id) },
                     "‹"
@@ -372,11 +376,11 @@ fn Viewer(visit: Visit, id: usize) -> Element {
                         viewing.set(None);
                         visit.save(vec![id], None);
                     },
-                    "Save"
+                    {t("Save")}
                 }
                 button {
                     class: "round",
-                    "aria-label": "Next",
+                    "aria-label": t("Next"),
                     disabled: after.is_none(),
                     onclick: move |_| if let Some(id) = after { view(visit, id) },
                     "›"
@@ -392,9 +396,10 @@ fn Dock(visit: Visit) -> Element {
     // Handing files over changes nothing on this page, but it does change the state.
     let _ = use_context::<crate::Ui>().state.read();
     let wanted = visit.wanted();
-    let what = match visit.chosen.read().len() {
-        0 => "all".to_owned(),
-        n => n.to_string(),
+    let chosen = visit.chosen.read().len();
+    let what = |all, some| match chosen {
+        0 => t(all).to_owned(),
+        n => n_of(n, some),
     };
     if let Some(saving) = saving.as_ref().filter(|saving| saving.running) {
         return rsx! {
@@ -408,7 +413,7 @@ fn Dock(visit: Visit) -> Element {
                 Outcome { visit, saving: saving.clone() }
             }
             if platform::files_waiting() > 0 {
-                button { class: "primary big", onclick: move |_| platform::hand_over_files(), "Save to Photos or Files" }
+                button { class: "primary big", onclick: move |_| platform::hand_over_files(), {t("Save to Photos or Files")} }
             } else if folders {
                 div { class: "row",
                     button {
@@ -424,19 +429,19 @@ fn Dock(visit: Visit) -> Element {
                                 }
                             }
                         },
-                        "Save {what} to folder"
+                        {what(k("Save all to folder"), k("Save 1 to folder|Save {n} to folder"))}
                     }
                     button {
                         class: "secondary big",
                         onclick: move |_| visit.save(wanted.clone(), None),
-                        "Downloads"
+                        {t("Downloads")}
                     }
                 }
             } else {
                 button {
                     class: "primary big",
                     onclick: move |_| visit.save(wanted.clone(), None),
-                    "Save {what}"
+                    {what(k("Save all"), k("Save 1|Save {n}"))}
                 }
             }
         }
@@ -455,11 +460,11 @@ fn Running(visit: Visit, saving: Saving) -> Element {
     rsx! {
         div { class: "dock",
             div { class: "row between",
-                span { "Saving {current.min(count)} of {count}" }
-                span { class: "muted", "{format::size(arrived)} of {format::size(total)}, {speed}/s" }
+                span { {tf("Saving {n} of {all}", &[("n", &current.min(count).to_string()), ("all", &count.to_string())])} }
+                span { class: "muted", "{format::size(arrived)} / {format::size(total)}, {speed}/s" }
             }
-            progress { max: "100", value: "{percent}", "aria-label": "Saving" }
-            button { class: "secondary", onclick: move |_| platform::cancel_save(), "Cancel" }
+            progress { max: "100", value: "{percent}", "aria-label": t("Saving") }
+            button { class: "secondary", onclick: move |_| platform::cancel_save(), {t("Cancel")} }
         }
     }
 }
@@ -467,28 +472,43 @@ fn Running(visit: Visit, saving: Saving) -> Element {
 #[component]
 fn Outcome(visit: Visit, saving: Saving) -> Element {
     let ready = platform::files_waiting() > 0;
-    let count = format::count(saving.done, "file", "files");
+    let count = saving.done;
     let files = visit.files.read();
     rsx! {
         div { "aria-live": "polite",
             if saving.done > 0 {
                 p { class: "notice good",
                     if ready {
-                        "{count} ready. Choose where to keep them."
+                        {n_of(count, "1 file ready. Choose where to keep it.|{n} files ready. Choose where to keep them.")}
                     } else if saving.to_folder {
-                        "{count} saved to your folder."
+                        {n_of(count, "1 file saved to your folder.|{n} files saved to your folder.")}
                     } else {
-                        "{count} saved to Downloads."
+                        {n_of(count, "1 file saved to Downloads.|{n} files saved to Downloads.")}
                     }
                 }
             } else if saving.failed.is_empty() {
-                p { class: "notice", "Cancelled." }
+                p { class: "notice", {t("Cancelled.")} }
             }
             for (id , reason) in saving.failed.iter() {
                 p { class: "notice bad", key: "{id}",
-                    "{files.get(*id).map(|e| safe_name(&e.name)).unwrap_or_default()} was not saved: {reason}."
+                    {tf("{name} was not saved: {reason}.", &[("reason", known(reason)), ("name", &files.get(*id).map(|e| safe_name(&e.name)).unwrap_or_default())])}
                 }
             }
         }
     }
+}
+
+/// A message from a part of the program that knows no languages. Only the usual ones have words.
+fn known(text: &str) -> &str {
+    const USUAL: [&str; 5] = [
+        k("the sender went offline"),
+        k("the sender changed this file"),
+        k("the file is not shared"),
+        k("this device is out of space"),
+        k("the file could not be created"),
+    ];
+    USUAL
+        .iter()
+        .find(|known| **known == text)
+        .map_or(text, |known| t(known))
 }

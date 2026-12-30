@@ -10,6 +10,9 @@ pub use native::*;
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
 
+use crate::words::t;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use tailsend_core::bridge::Traffic;
 use tailsend_core::friends::{Book, Card, Offer};
@@ -78,6 +81,26 @@ pub struct State {
     /// The answer to the last question who is behind a code.
     pub looked: Option<(String, Option<Card>)>,
     pub nearby: Nearby,
+    pub settings: Settings,
+}
+
+/// What the person chose for themselves.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The code of a language. `None` follows the system.
+    pub language: Option<String>,
+    /// What not to notify about.
+    pub quiet: BTreeSet<Notice>,
+}
+
+/// The kinds of notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Notice {
+    Requests,
+    Folders,
+    MineEnds,
+    TheirsEnds,
 }
 
 /// Finding people over Bluetooth.
@@ -134,9 +157,9 @@ impl Draft {
         }
         let all = |kind| self.files.iter().all(|f| f.entry.mime.starts_with(kind));
         match () {
-            () if all("image/") => "Photos",
-            () if all("video/") => "Videos",
-            () => "Files",
+            () if all("image/") => t("Photos"),
+            () if all("video/") => t("Videos"),
+            () => t("Files"),
         }
         .into()
     }
