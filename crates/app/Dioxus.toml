@@ -35,3 +35,5 @@ min_sdk = 29
 target_sdk = 36
 compile_sdk = 36
 proguard_rules = ["android/tailsend.pro"]
+# Wakes the phone when a friend has a folder for it. Its settings are in android/res/values/wake.xml.
+gradle_dependencies = ["com.google.firebase:firebase-messaging:26.0.3"]

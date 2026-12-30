@@ -295,6 +295,8 @@ pub fn may_notify() -> bool {
 
 pub fn allow_notices() {}
 pub(super) fn ask_to_notify() {}
+/// Only a phone has to be woken.
+pub(super) fn change_wake() {}
 pub(super) fn settings_changed() {}
 
 /// The languages of the system, the preferred one first.

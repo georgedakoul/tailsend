@@ -2,8 +2,8 @@
 
 use super::nearby::{noticed, signal_trouble};
 use super::{
-    DEPTH, Offered, RUNTIME, Slot, add, data, friends, go_back, open_link, picture_of, reminders,
-    restore, set_picture, stop,
+    DEPTH, Offered, RUNTIME, SHOWN, Slot, add, data, friends, go_back, notify, open_link,
+    picture_of, reminders, restore, set_picture, stop,
 };
 use crate::platform::Notice;
 use crate::words::{self, k, t};
@@ -16,6 +16,9 @@ use std::os::fd::FromRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use tailsend_core::Link;
+use tailsend_core::friends::Change;
 use tokio::sync::oneshot;
 
 pub const KEEP_OPEN: &str = k(
@@ -24,6 +27,9 @@ pub const KEEP_OPEN: &str = k(
 pub const CAN_NOTIFY: bool = true;
 /// Now and then Android starts the process only to look for news, and then nobody is received.
 pub(super) const MEETS_AT_ONCE: bool = false;
+
+/// Google lets a woken app work for 20 seconds.
+const WOKEN_FOR: Duration = Duration::from_secs(16);
 
 struct Android {
     vm: JavaVM,
@@ -131,9 +137,40 @@ pub(super) fn settings_changed() {
         let kinds = [Notice::Folders, Notice::Requests, Notice::TheirsEnds];
         !data.state.book.code.is_empty() && kinds.iter().any(|kind| !quiet.contains(kind))
     };
-    call(if wanted { "planNews" } else { "forgetNews" }, None);
+    // A phone that friends can wake only has to look for folders that close soon.
+    let minutes = if data().state.book.wake.is_some() {
+        "120"
+    } else {
+        "15"
+    };
+    match wanted {
+        true => call("planNews", Some(minutes)),
+        false => call("forgetNews", None),
+    }
+    ask_for_wake(false);
     // The notification of the open shares may have to change its language.
     shares_changed();
+}
+
+/// Gets what friends need to wake this phone, while folders from them are wanted. `anew` makes the
+/// one they have worthless.
+fn ask_for_wake(anew: bool) {
+    let (wanted, known) = {
+        let data = data();
+        let (book, settings) = (&data.state.book, &data.state.settings);
+        let wanted = book.has_friends() && !settings.quiet.contains(&Notice::Folders);
+        (wanted, book.wake.is_some())
+    };
+    if known && (!wanted || anew) {
+        // The answer to this comes to `wakeChanged`, which asks for another one if that is wanted.
+        call("forgetWake", None);
+    } else if wanted {
+        call("askForWake", None);
+    }
+}
+
+pub(super) fn change_wake() {
+    ask_for_wake(true);
 }
 
 pub fn may_notify() -> bool {
@@ -153,17 +190,25 @@ pub fn waits() -> bool {
 }
 pub fn set_waiting(_: bool) {}
 
-pub(super) fn show_notice(kind: Notice, title: &str, hint: &str) {
+pub(super) fn show_notice(kind: Notice, title: &str, hint: &str, link: Option<&Link>) {
     // The phone has a switch for each of these too, by this name.
     let (channel, name) = match kind {
         Notice::Folders | Notice::Requests => ("friends", t("Friends")),
+        Notice::Nearby => ("nearby", t("People nearby")),
         Notice::MineEnds | Notice::TheirsEnds => ("ends", t("Folders that close soon")),
     };
     let result = with_bridge(|env, class| {
         let mut text = |text| env.new_string(text);
-        let texts = [text(channel)?, text(name)?, text(title)?, text(hint)?];
+        let link = link.map(Link::url).unwrap_or_default();
+        let texts = [
+            text(channel)?,
+            text(name)?,
+            text(title)?,
+            text(hint)?,
+            text(&link)?,
+        ];
         let arguments = texts.each_ref().map(|text| JValue::from(&**text));
-        let kind = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V";
+        let kind = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V";
         env.call_static_method(class, "notify", kind, &arguments)
             .map(drop)
     });
@@ -351,7 +396,12 @@ fn bytes(env: &JNIEnv, array: &JByteArray) -> Option<Vec<u8>> {
 /// How many shares the service has to keep alive.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_dioxus_main_Bridge_count(_: JNIEnv, _: JObject) -> jint {
-    data().state.shares.len() as jint
+    let data = data();
+    data.state
+        .shares
+        .iter()
+        .filter(|share| share.is_live())
+        .count() as jint
 }
 
 /// The Stop button of the notification.
@@ -418,9 +468,53 @@ extern "system" fn Java_dev_dioxus_main_Bridge_signalTrouble(
     mut env: JNIEnv,
     _: JObject,
     reason: JString,
+    off: jni::sys::jboolean,
 ) {
     if let Ok(reason) = env.get_string(&reason) {
-        signal_trouble(&String::from(reason));
+        signal_trouble(&String::from(reason), off != 0);
+    }
+}
+
+/// Whether the service has to keep this phone visible to people nearby.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_nearby(_: JNIEnv, _: JObject) -> jni::sys::jboolean {
+    data().state.settings.nearby.into()
+}
+
+/// The Turn off button of the notification.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_hide(_: JNIEnv, _: JObject) {
+    super::set_nearby(false);
+}
+
+/// What wakes this phone, from Google. Empty when there is nothing any longer.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_wakeChanged(
+    mut env: JNIEnv,
+    _: JObject,
+    wake: JString,
+) {
+    if let Ok(wake) = env.get_string(&wake) {
+        let wake = Some(String::from(wake)).filter(|wake| !wake.is_empty());
+        let changed = data().state.book.wake.is_some() != wake.is_some();
+        friends::change_book(Change::Wake(wake));
+        if changed {
+            settings_changed();
+        }
+    }
+}
+
+/// A friend woke this phone. Google expects a notification for that within seconds, so one comes
+/// even if the friend cannot be reached any more.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_dioxus_main_Bridge_woken(_: JNIEnv, _: JObject) {
+    let before = SHOWN.load(Ordering::Relaxed);
+    let looking = friends::look_for_news(true);
+    let _ = RUNTIME.block_on(async { tokio::time::timeout(WOKEN_FOR, looking).await });
+    if SHOWN.load(Ordering::Relaxed) == before && !friends::is_watched() {
+        let title = t("A friend wants to share files with you");
+        let hint = t("Open TailSend to accept or decline.");
+        notify(Notice::Folders, title, hint, None);
     }
 }
 
@@ -440,6 +534,6 @@ extern "system" fn Java_dev_dioxus_main_Bridge_say(
 /// Looks for news from friends and returns when that is done. Android calls it on its own thread.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_dioxus_main_Bridge_lookForNews(_: JNIEnv, _: JObject) {
-    RUNTIME.block_on(friends::look_for_news());
+    RUNTIME.block_on(friends::look_for_news(false));
     reminders::look();
 }

@@ -58,6 +58,8 @@ struct Data {
     opened: Option<Link>,
     /// The folders nobody has to be reminded of again.
     told: BTreeSet<String>,
+    /// The people nearby who were suggested as friends, by code.
+    suggested: BTreeSet<String>,
 }
 
 struct Live {
@@ -185,12 +187,17 @@ pub fn set_page_language(code: &str) {
     dioxus::prelude::document::eval(&format!("document.documentElement.lang = '{code}'"));
 }
 
-/// Shows a notification, unless the person does not want this kind.
-fn notify(kind: Notice, title: &str, hint: &str) {
+/// Shows a notification that leads to a link or just into the app, unless the person does not want
+/// this kind.
+fn notify(kind: Notice, title: &str, hint: &str, link: Option<&Link>) {
     if !data().state.settings.quiet.contains(&kind) {
-        system::show_notice(kind, title, hint);
+        system::show_notice(kind, title, hint, link);
+        SHOWN.fetch_add(1, Ordering::Relaxed);
     }
 }
+
+/// Counts notifications.
+static SHOWN: AtomicU32 = AtomicU32::new(0);
 
 pub fn edit_draft(update: impl FnOnce(&mut Draft)) {
     change(|data| update(&mut data.state.draft));
@@ -237,6 +244,47 @@ pub fn start() -> u64 {
 
 pub fn retry(id: u64) {
     host::open(id, false);
+}
+
+/// The time of a share is up. It keeps its files and its link, but nobody can open it until its
+/// owner opens it again.
+fn pause(id: u64) {
+    let live = change(|data| {
+        let live = data.live.get_mut(&id)?;
+        live.turn += 1;
+        let share = data.state.shares.iter_mut().find(|share| share.id == id)?;
+        share.hosting = Hosting::Ended;
+        Some((live.server.take(), live.saved.clone()))
+    });
+    change_book(Change::Pause(id));
+    shares_changed();
+    if let Some((server, saved)) = live {
+        RUNTIME.spawn(async move {
+            if let Some(server) = server {
+                server.close().await;
+            }
+            host::remove_link(&saved).await;
+        });
+    }
+}
+
+/// Opens a share again under the same link.
+pub fn open_again(id: u64, days: Option<u64>) {
+    let now = now_ms();
+    let known = change(|data| {
+        let live = data.live.get_mut(&id)?;
+        let mut saved = Saved::clone(&live.saved);
+        saved.folder.ends = super::end_of(days, now);
+        saved.folder.sender = Some(data.state.profile.person());
+        saved.opened = Some(now);
+        saved.write(&live.files);
+        live.saved = Arc::new(saved);
+        Some(())
+    });
+    if known.is_some() {
+        host::open(id, false);
+        keep_running();
+    }
 }
 
 pub fn stop(id: u64) {
@@ -291,32 +339,31 @@ fn restore(serve: bool) {
         profile
     });
     let mut all = saved::read_all();
-    all.retain(|saved| {
-        let over = saved.folder.ends.is_some_and(|ends| ends <= now_ms());
-        if over {
-            saved::forget(saved.id);
-        }
-        !over
-    });
     all.sort_by_key(|saved| std::cmp::Reverse(saved.id));
     change(|data| {
         data.state.profile = profile;
         data.state.settings = settings;
         data.told = saved::read_told();
+        data.suggested = saved::read_suggested();
         // Listed at once, so that the service knows it has work, and served once the files open.
         data.state.shares = all.iter().map(Saved::share).collect();
     });
     friends::restore();
-    if system::MEETS_AT_ONCE || !all.is_empty() {
+    if system::MEETS_AT_ONCE || data().state.shares.iter().any(Share::is_live) {
         friends::meet_known();
     }
     RUNTIME.spawn(reminders::watch());
+    if data().state.settings.nearby {
+        be_nearby(true);
+    }
     if all.is_empty() || !serve {
         return;
     }
     RUNTIME.spawn_blocking(move || {
         // When the window came first, the service still has to start.
-        keep_running();
+        if data().state.shares.iter().any(Share::is_live) {
+            keep_running();
+        }
         for mut saved in all {
             let id = saved.id;
             let files = saved.reopen_files();
@@ -328,7 +375,14 @@ fn restore(serve: bool) {
                     data.live.insert(id, Live::new(saved, files));
                 }
             });
-            host::open(id, true);
+            let live = data()
+                .state
+                .shares
+                .iter()
+                .any(|s| s.id == id && s.is_live());
+            if live {
+                host::open(id, true);
+            }
         }
     });
 }

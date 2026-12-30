@@ -8,7 +8,7 @@ use crate::words::{t, tf};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tailsend_core::Link;
-use tailsend_core::friends::Book;
+use tailsend_core::friends::{Book, Offer};
 
 const HOUR: u64 = 3_600_000;
 const LOOK_EVERY: Duration = Duration::from_secs(300);
@@ -28,16 +28,24 @@ fn is_near(opened: u64, ends: u64, now: u64) -> bool {
     now < ends && ends - now <= ahead
 }
 
-fn theirs(code: &str, id: u64) -> String {
-    format!("theirs-{code}-{id}")
+/// A folder that opened again is another one to be reminded of.
+fn theirs(code: &str, offer: &Offer) -> String {
+    format!("theirs-{code}-{}", opened(offer))
 }
 
-/// What is about to close. The number of a share is the moment it was made.
+/// The number of a share is the moment it was made.
+fn opened(offer: &Offer) -> u64 {
+    offer.opened.unwrap_or(offer.id)
+}
+
+/// What is about to close.
 fn near(shares: &[Share], book: &Book, now: u64) -> Vec<Reminder> {
     let mine = shares.iter().filter_map(|share| {
-        let ends = share.ends.filter(|ends| is_near(share.id, *ends, now))?;
+        let ends = share
+            .ends
+            .filter(|ends| is_near(share.opened, *ends, now))?;
         Some(Reminder {
-            key: format!("mine-{}", share.id),
+            key: format!("mine-{}", share.opened),
             kind: Notice::MineEnds,
             name: share.name.clone(),
             ends,
@@ -47,9 +55,9 @@ fn near(shares: &[Share], book: &Book, now: u64) -> Vec<Reminder> {
         let open = friend.offers.iter().filter(|got| got.answer != Some(false));
         open.filter_map(move |got| {
             let ends = got.offer.ends;
-            let ends = ends.filter(|ends| is_near(got.offer.id, *ends, now))?;
+            let ends = ends.filter(|ends| is_near(opened(&got.offer), *ends, now))?;
             Some(Reminder {
-                key: theirs(&friend.code, got.offer.id),
+                key: theirs(&friend.code, &got.offer),
                 kind: Notice::TheirsEnds,
                 name: friend.person.name.clone(),
                 ends,
@@ -82,7 +90,7 @@ pub fn look() {
             known.contains(key)
                 || state.book.friends.iter().any(|friend| {
                     let mut offers = friend.offers.iter();
-                    offers.any(|got| theirs(&friend.code, got.offer.id) == *key)
+                    offers.any(|got| theirs(&friend.code, &got.offer) == *key)
                 })
         };
         data.told.retain(exists);
@@ -103,7 +111,7 @@ pub fn look() {
                 t("Save what you want before then."),
             ),
         };
-        super::notify(due.kind, &title, &format!("{left}. {hint}"));
+        super::notify(due.kind, &title, &format!("{left}. {hint}"), None);
     }
 }
 
@@ -112,11 +120,13 @@ pub fn announced(code: &str, id: u64) {
     change(|data| {
         let friend = data.state.book.friend(code);
         let mut offers = friend.into_iter().flat_map(|friend| &friend.offers);
-        let ends = offers
-            .find(|got| got.offer.id == id)
-            .and_then(|got| got.offer.ends);
-        if ends.is_some_and(|ends| is_near(id, ends, now_ms())) {
-            data.told.insert(theirs(code, id));
+        let offer = offers.find(|got| got.offer.id == id).map(|got| &got.offer);
+        let is_ending = |offer: &&Offer| {
+            let ends = offer.ends;
+            ends.is_some_and(|ends| is_near(opened(offer), ends, now_ms()))
+        };
+        if let Some(offer) = offer.filter(is_ending) {
+            data.told.insert(theirs(code, offer));
             saved::write_told(&data.told);
         }
     });
@@ -128,7 +138,7 @@ pub fn saved_all(link: &Link) {
         let same = |url: &str| Link::parse(url).as_ref() == Some(link);
         for friend in &data.state.book.friends {
             for got in friend.offers.iter().filter(|got| same(&got.offer.link)) {
-                data.told.insert(theirs(&friend.code, got.offer.id));
+                data.told.insert(theirs(&friend.code, &got.offer));
             }
         }
         saved::write_told(&data.told);

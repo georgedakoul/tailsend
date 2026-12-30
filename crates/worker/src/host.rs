@@ -60,7 +60,7 @@ async fn run(share: Rc<Share>) {
             return post(&FromWorker::HostFailed { id, reason }, None);
         }
     };
-    let short = ShortLink::new();
+    let short = ShortLink::of_share(id);
     // The long link carries the address itself, so sharing works even without the site's storage.
     let short = short.publish(&address).await.ok().map(|()| short);
     if !share.stopped.get() {

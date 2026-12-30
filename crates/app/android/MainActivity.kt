@@ -28,7 +28,9 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -53,6 +55,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -86,8 +91,8 @@ class MainActivity : WryActivity() {
     }
     private val askForBluetooth =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
-            if (answers.values.all { it }) Nearby.start(this)
-            else Bridge.signalTrouble(Bridge.say("TailSend may not use Bluetooth. You can allow it in the phone's settings."))
+            if (answers.values.all { it }) Bridge.startNearby()
+            else Bridge.signalTrouble(Bridge.say("TailSend may not use Bluetooth. You can allow it in the phone's settings."), true)
         }
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // The open share said so before it was allowed to.
@@ -153,15 +158,7 @@ class MainActivity : WryActivity() {
 
     fun pickFolder() = folderPicker.launch(null)
 
-    fun startNearby() {
-        val needed = if (Build.VERSION.SDK_INT >= 31) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-        if (needed.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) Nearby.start(this)
-        else askForBluetooth.launch(needed)
-    }
+    fun askForBluetooth() = askForBluetooth.launch(Nearby.needed)
 
     fun askToNotify() {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -205,7 +202,11 @@ object Bridge {
     external fun opened(url: String)
     external fun folderPicked(folder: String)
     external fun noticed(number: ByteArray)
-    external fun signalTrouble(reason: String)
+    external fun signalTrouble(reason: String, off: Boolean)
+    external fun nearby(): Boolean
+    external fun hide()
+    external fun wakeChanged(wake: String)
+    external fun woken()
 
     private fun onScreen(action: MainActivity.() -> Unit) {
         activity?.let { it.runOnUiThread { it.action() } }
@@ -230,12 +231,23 @@ object Bridge {
 
     @JvmStatic fun pickFolder() = onScreen { pickFolder() }
 
-    @JvmStatic fun startSignal(number: String) = onScreen {
+    @JvmStatic fun startSignal(number: String) {
         Nearby.number = number
-        startNearby()
+        if (Nearby.allowed(context)) startNearby() else onScreen { askForBluetooth() }
     }
 
-    @JvmStatic fun stopSignal() = onScreen { Nearby.stop() }
+    /** Being visible lasts while the service runs, and shows in its notification. */
+    fun startNearby() = context.mainExecutor.execute {
+        Nearby.start(context)
+        try {
+            context.startForegroundService(Intent(context, ShareService::class.java))
+        } catch (error: IllegalStateException) {
+            // From the background Android may refuse. Then it lasts until the process ends.
+            android.util.Log.w("TailSend", "staying visible", error)
+        }
+    }
+
+    @JvmStatic fun stopSignal() = context.mainExecutor.execute { Nearby.stop() }
 
     @JvmStatic fun askToNotify() = onScreen { askToNotify() }
 
@@ -248,18 +260,31 @@ object Bridge {
         )
     }
 
-    @JvmStatic fun planNews() = NewsJob.plan(context)
+    @JvmStatic fun planNews(minutes: String) = NewsJob.plan(context, minutes.toLong())
+
+    /** A phone without Google services has nothing to be woken by, and looks for news by itself. */
+    private fun messaging(action: (FirebaseMessaging) -> Unit) {
+        try {
+            action(FirebaseMessaging.getInstance())
+        } catch (error: Exception) {
+            android.util.Log.w("TailSend", "waking is not possible", error)
+        }
+    }
+
+    @JvmStatic fun askForWake() = messaging { it.token.addOnSuccessListener(opener, ::wakeChanged) }
+
+    @JvmStatic fun forgetWake() = messaging { it.deleteToken().addOnSuccessListener(opener) { wakeChanged("") } }
 
     @JvmStatic fun forgetNews() = NewsJob.forget(context)
 
-    @JvmStatic fun notify(channel: String, channelName: String, title: String, text: String) {
+    @JvmStatic fun notify(channel: String, channelName: String, title: String, text: String, link: String) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_DEFAULT)
         )
-        val open = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
+        val intent = Intent(context, MainActivity::class.java)
+        if (link.isNotEmpty()) intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))
+        val open = PendingIntent.getActivity(context, link.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE)
         val message = Notification.Builder(context, channel)
             .setSmallIcon(Icon.createWithResource(context, R.drawable.ic_share))
             .setContentTitle(title)
@@ -431,6 +456,15 @@ object Nearby {
     var number = ""
     private var bluetooth: BluetoothAdapter? = null
 
+    val needed = if (Build.VERSION.SDK_INT >= 31) {
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE)
+    } else {
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    fun allowed(context: Context) =
+        needed.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
     private val sending = object : AdvertiseCallback() {
         // Some phones can hear but not send. They still find others.
         override fun onStartFailure(errorCode: Int) {
@@ -448,7 +482,7 @@ object Nearby {
         }
 
         override fun onScanFailed(errorCode: Int) {
-            Bridge.signalTrouble(Bridge.say("Bluetooth did not start. Turn it off and on, then try again.") + " ($errorCode)")
+            Bridge.signalTrouble(Bridge.say("Bluetooth did not start. Turn it off and on, then try again.") + " ($errorCode)", false)
         }
     }
 
@@ -457,7 +491,8 @@ object Nearby {
         stop()
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null || !adapter.isEnabled) {
-            Bridge.signalTrouble(Bridge.say("Bluetooth is off. Turn it on, then try again."))
+            // The service hears when it is turned on.
+            Bridge.signalTrouble(Bridge.say("Bluetooth is off. Turn it on to be visible."), false)
             return
         }
         bluetooth = adapter
@@ -465,7 +500,7 @@ object Nearby {
         val mask = ParcelUuid(uuid("f".repeat(12) + "0".repeat(20)))
         adapter.bluetoothLeAdvertiser?.startAdvertising(
             AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
                 .setConnectable(false)
                 .build(),
             AdvertiseData.Builder().addServiceUuid(service).build(),
@@ -473,7 +508,7 @@ object Nearby {
         )
         adapter.bluetoothLeScanner?.startScan(
             listOf(ScanFilter.Builder().setServiceUuid(service, mask).build()),
-            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(),
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build(),
             hearing
         )
     }
@@ -494,9 +529,18 @@ object Nearby {
         UUID(digits.take(16).toULong(16).toLong(), digits.drop(16).toULong(16).toLong())
 }
 
-/** Keeps the process and its network alive while something is shared. */
+/** Keeps the process and its network alive while something is shared or the person is visible nearby. */
 class ShareService : Service() {
     private var awake: PowerManager.WakeLock? = null
+    private val bluetooth = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (state == BluetoothAdapter.STATE_ON && Bridge.nearby() && Nearby.number.isNotEmpty()) {
+                Bridge.signalTrouble("", false)
+                Bridge.startNearby()
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -504,32 +548,46 @@ class ShareService : Service() {
         super.onCreate()
         Bridge.start(this)
         running = this
+        registerReceiver(bluetooth, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Android demands this soon after every start, even one that finds nothing to do.
-        startForeground(1, notification())
-        if (awake == null) {
-            awake = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TailSend:share")
-                .apply { acquire() }
-        }
+        show()
         if (intent?.action == STOP) Bridge.stopAll()
+        if (intent?.action == HIDE) Bridge.hide()
         refresh()
         return START_STICKY
     }
 
+    /** Each task has a type of its own, and Android checks what an app may do for each. */
+    private fun show() {
+        if (Build.VERSION.SDK_INT < 34) return startForeground(1, notification())
+        var type = 0
+        if (Bridge.nearby() && Nearby.allowed(this)) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        if (Bridge.count() > 0 || type == 0) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        startForeground(1, notification(), type)
+    }
+
     fun refresh() {
-        if (Bridge.count() == 0) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        } else {
-            getSystemService(NotificationManager::class.java).notify(1, notification())
+        val sharing = Bridge.count() > 0
+        if (sharing && awake == null) {
+            awake = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TailSend:share")
+                .apply { acquire() }
+        } else if (!sharing) {
+            // Being visible needs no processor. Bluetooth wakes the phone when it hears someone.
+            awake?.release()
+            awake = null
         }
+        if (sharing || Bridge.nearby()) return show()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
         running = null
+        unregisterReceiver(bluetooth)
         awake?.release()
         awake = null
         super.onDestroy()
@@ -541,20 +599,33 @@ class ShareService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, ShareService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE
-        )
         val icon = Icon.createWithResource(this, R.drawable.ic_share)
         val count = Bridge.count()
+        val sharing = count > 0 || !Bridge.nearby()
+        val end = PendingIntent.getService(
+            this, 1, Intent(this, ShareService::class.java).setAction(if (sharing) STOP else HIDE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val button = when {
+            !sharing -> Bridge.say("Turn off")
+            count == 1 -> Bridge.say("Stop")
+            else -> Bridge.say("Stop all")
+        }
         return Notification.Builder(this, "share")
             .setSmallIcon(icon)
-            .setContentTitle(Bridge.say("Your share is open|{n} shares are open", count))
-            .setContentText(Bridge.say("Anyone with the link can save the files."))
+            .setContentTitle(
+                if (sharing) Bridge.say("Your share is open|{n} shares are open", count)
+                else Bridge.say("You are visible nearby")
+            )
+            .setContentText(
+                if (sharing) Bridge.say("Anyone with the link can save the files.")
+                else Bridge.say("People around you with TailSend can find you by name.")
+            )
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior31()
-            .addAction(Notification.Action.Builder(icon, if (count == 1) Bridge.say("Stop") else Bridge.say("Stop all"), stop).build())
+            .addAction(Notification.Action.Builder(icon, button, end).build())
             .build()
     }
 
@@ -564,15 +635,16 @@ class ShareService : Service() {
 
     companion object {
         private const val STOP = "dev.koulouris.tailsend.STOP"
+        private const val HIDE = "dev.koulouris.tailsend.HIDE"
         @Volatile var running: ShareService? = null
     }
 }
 
-/** Opens the shares again after a restart of the phone or an update of the app. */
+/** Opens the shares again, and is visible again, after a restart of the phone or an update of the app. */
 class RestartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val shares = File(context.filesDir, "shares").list()
-        if (!shares.isNullOrEmpty()) {
+        Bridge.start(context)
+        if (Bridge.count() > 0 || Bridge.nearby()) {
             context.startForegroundService(Intent(context, ShareService::class.java))
         }
     }
@@ -597,13 +669,13 @@ class NewsJob : JobService() {
     companion object {
         private const val ID = 2
 
-        fun plan(context: Context) {
+        fun plan(context: Context, minutes: Long) {
             val jobs = context.getSystemService(JobScheduler::class.java)
             // Planning it again would start the wait from the beginning.
-            if (jobs.getPendingJob(ID) != null) return
+            if (jobs.getPendingJob(ID)?.intervalMillis == minutes * 60_000) return
             jobs.schedule(
                 JobInfo.Builder(ID, ComponentName(context, NewsJob::class.java))
-                    .setPeriodic(JobInfo.getMinPeriodMillis())
+                    .setPeriodic(minutes * 60_000)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true)
                     .build()
@@ -611,5 +683,18 @@ class NewsJob : JobService() {
         }
 
         fun forget(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(ID)
+    }
+}
+
+/** A friend's device wakes this phone when it has a folder for it. The message itself says nothing. */
+class WakeService : FirebaseMessagingService() {
+    override fun onNewToken(token: String) {
+        Bridge.start(this)
+        Bridge.wakeChanged(token)
+    }
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        Bridge.start(this)
+        Bridge.woken()
     }
 }

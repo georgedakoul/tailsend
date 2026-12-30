@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use tailcat::runtime::CONNECTION_INFO;
 use tailcat::{Client, PrivateKey, Region, Server, ServerConfig, TcpHandler, protocol};
-use tailsend_core::{Code, Conn, Link, Locker};
+use tailsend_core::{Code, Conn, Link, Locker, SITE, WAKE_PATH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::task::JoinSet;
 
@@ -85,6 +85,13 @@ pub async fn withdraw(code: &Code, owner: &str) {
     let request = http().delete(locker(code).await.url());
     // Left alone, the record expires by itself.
     let _ = request.header("X-Owner", owner).send().await;
+}
+
+/// Wakes a phone through the site, which passes it on to Google.
+pub async fn knock(wake: String) {
+    let request = http().post(format!("{SITE}{WAKE_PATH}")).body(wake);
+    // Without it the phone looks for itself after a while.
+    let _ = request.send().await;
 }
 
 fn http() -> reqwest::Client {

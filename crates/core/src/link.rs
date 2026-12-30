@@ -133,6 +133,9 @@ impl Locker {
     }
 }
 
+/// Where a phone is woken. The body is what its owner gave to friends for that.
+pub const WAKE_PATH: &str = "/api/wake";
+
 /// Proves to the server that a later change comes from whoever stored the record.
 pub fn owner_token() -> String {
     random::<16>()

@@ -50,6 +50,7 @@ pub fn run() {
             }
             ToWorker::StopHosting(id) => {
                 hosts.remove(&id);
+                links::forget(id);
             }
             ToWorker::Open(link) => guest = Some(guest::Guest::open(link)),
             ToWorker::Leave => drop(guest.take()),

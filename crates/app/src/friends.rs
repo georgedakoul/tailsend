@@ -124,7 +124,7 @@ fn People() -> Element {
     let ui = use_context::<Ui>();
     let state = ui.state.read();
     let nearby = &state.nearby;
-    let on = nearby.on;
+    let on = state.settings.nearby;
     let new = |card: &&Card| {
         let known = state.book.friend(&card.code);
         known.is_none_or(|friend| friend.bond == Bond::Asking)
@@ -135,7 +135,7 @@ fn People() -> Element {
                 span {
                     b { {t("Visible nearby")} }
                     span { class: "muted",
-                        {t("Finds people around you over Bluetooth, and lets them find you by name while this is on.")}
+                        {t("Finds people around you over Bluetooth, and lets them find you by name, until you turn it off. You hear once of each new person.")}
                     }
                 }
                 input {

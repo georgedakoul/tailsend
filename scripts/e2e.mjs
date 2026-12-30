@@ -275,8 +275,35 @@ await second.getByRole("heading", { name: "Photos" }).waitFor({ timeout: 40_000 
 // A day later the second share closes by itself, and the first one stays.
 await host.evaluate(() => new BroadcastChannel("clock").postMessage(25 * 3_600_000));
 await host.getByRole("heading", { name: "1 open share" }).waitFor();
+await host.getByText("Time is up").waitFor();
+await shot(host, "home-ended");
+// It opens again for as long as its owner likes, and under the same link each time.
+const clockAt = (hours) => host.evaluate((ms) => new BroadcastChannel("clock").postMessage(ms), hours * 3_600_000);
+const again = async (days) => {
+  await host.getByRole("button", { name: /Photos/ }).click();
+  await host.getByRole("radio", { name: days, exact: true }).check();
+  await shot(host, "ended");
+  await host.getByRole("button", { name: "Open again" }).click();
+  const link = await host.locator(".link").innerText({ timeout: 40_000 });
+  await host.goBack();
+  await host.getByRole("heading", { name: "2 open shares" }).waitFor();
+  return link;
+};
+await clockAt(0);
+const firstTime = await again("1 day");
+assert.match(firstTime, /#\w{10}$/);
+await clockAt(30);
+await host.getByRole("heading", { name: "1 open share" }).waitFor();
+assert.equal(await again("30 days"), firstTime, "the link changed");
+const returned = await open(`${origin}/${firstTime.slice(firstTime.indexOf("#"))}`, phone);
+await returned.getByRole("heading", { name: "Photos" }).waitFor({ timeout: 40_000 });
+await returned.close();
+await host.getByRole("button", { name: /Photos/ }).click();
+await host.getByRole("button", { name: "Stop sharing" }).click();
+await host.getByRole("button", { name: "Close the link" }).click();
 await host.getByRole("button", { name: /Νάξος/ }).click();
 
+for (let i = 0; i < 20 && records.size > 1; i++) await host.waitForTimeout(250);
 assert.equal(records.size, 1);
 await host.getByRole("button", { name: "Stop sharing" }).click();
 await host.getByRole("button", { name: "Close the link" }).click();

@@ -27,6 +27,9 @@ pub struct Card {
     pub code: String,
     #[serde(flatten)]
     pub person: Person,
+    /// Wakes their phone when TailSend is closed on it. Only friends get it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<String>,
 }
 
 /// A share as a friend hears of it. Until they accept, only its size and end are sent: nothing that
@@ -41,6 +44,9 @@ pub struct Offer {
     pub size: u64,
     #[serde(default)]
     pub ends: Option<u64>,
+    /// When it was opened, or opened again. Versions before 0.8 do not send it.
+    #[serde(default)]
+    pub opened: Option<u64>,
     pub link: String,
 }
 
@@ -65,6 +71,8 @@ pub struct Friend {
     /// Whether my request reached them.
     delivered: bool,
     pub offers: Vec<Received>,
+    #[serde(default)]
+    pub wake: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,6 +114,9 @@ pub struct Book {
     pub me: Person,
     pub friends: Vec<Friend>,
     pub mine: BTreeMap<u64, Mine>,
+    /// What wakes my phone, if it is one that can be woken.
+    #[serde(default)]
+    pub wake: Option<String>,
     /// People I removed. Their requests stay unheard.
     removed: Vec<String>,
 }
@@ -130,7 +141,10 @@ pub enum Change {
         invited: bool,
     },
     Offer(Offer),
+    /// The time of a share is up. The same friends hear of it if it opens again.
+    Pause(u64),
     Close(u64),
+    Wake(Option<String>),
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -173,6 +187,10 @@ impl Card {
     /// Text and pictures from somewhere else, made fit to keep and show.
     fn checked(mut self) -> Self {
         self.person = checked(self.person);
+        let plain = |c: char| c.is_ascii_alphanumeric() || ":_-".contains(c);
+        self.wake = self
+            .wake
+            .filter(|wake| wake.len() < 500 && wake.chars().all(plain));
         self
     }
 
@@ -208,18 +226,29 @@ impl Book {
         Card {
             code: self.code.clone(),
             person: self.me.clone(),
+            wake: self.wake.clone(),
         }
     }
 
-    /// My card for someone. A photo is for friends only.
+    /// My card for someone. A photo and what wakes me are for friends only.
     fn card_for(&self, friend: bool) -> Card {
         let mut card = self.card();
         card.person.photo = card.person.photo.filter(|_| friend);
+        card.wake = card.wake.filter(|_| friend);
         card
     }
 
     pub fn friend(&self, code: &str) -> Option<&Friend> {
         self.friends.iter().find(|friend| friend.code == code)
+    }
+
+    pub fn has_friends(&self) -> bool {
+        self.friends.iter().any(|f| f.bond == Bond::Friends)
+    }
+
+    /// Whether this is me, someone I dealt with before, or someone I removed.
+    pub fn knows(&self, code: &str) -> bool {
+        code == self.code || self.friend(code).is_some() || self.removed.iter().any(|c| c == code)
     }
 
     fn friend_mut(&mut self, code: &str) -> Option<&mut Friend> {
@@ -274,6 +303,7 @@ impl Book {
                         token,
                         delivered: false,
                         offers: Vec::new(),
+                        wake: None,
                     });
                 }
                 vec![card.code]
@@ -329,6 +359,23 @@ impl Book {
                     Vec::new()
                 }
             }
+            Change::Pause(id) => {
+                let mine = self.mine.get_mut(&id);
+                let Some(mine) = mine.filter(|mine| mine.offer.is_some()) else {
+                    return Vec::new();
+                };
+                mine.offer = None;
+                // They are asked again, because by then they may have saved it.
+                mine.answers.values_mut().for_each(|answer| *answer = None);
+                mine.answers.keys().cloned().collect()
+            }
+            Change::Wake(wake) => {
+                if self.wake == wake {
+                    return Vec::new();
+                }
+                self.wake = wake;
+                self.to_visit()
+            }
             Change::Close(id) => match self.mine.remove(&id) {
                 Some(mine) => mine.answers.into_keys().collect(),
                 None => Vec::new(),
@@ -358,7 +405,7 @@ impl Book {
                 let Some(friend) = friend else {
                     return (Welcome::Stranger, None);
                 };
-                friend.person = card.checked().person;
+                friend.introduced(card);
                 if friends && friend.bond == Bond::Asked {
                     friend.bond = Bond::Friends;
                 }
@@ -432,6 +479,7 @@ impl Book {
                 token,
                 delivered: true,
                 offers: Vec::new(),
+                wake: None,
             }),
         }
     }
@@ -490,7 +538,7 @@ impl Book {
                 friends,
                 offers,
             } => {
-                friend.person = card.checked().person;
+                friend.introduced(card);
                 if friends && friend.bond == Bond::Asked {
                     friend.bond = Bond::Friends;
                 }
@@ -502,6 +550,12 @@ impl Book {
 }
 
 impl Friend {
+    fn introduced(&mut self, card: Card) {
+        let card = card.checked();
+        self.person = card.person;
+        self.wake = card.wake;
+    }
+
     /// Takes in what they share with me now.
     fn offered(&mut self, offers: Vec<Offer>) {
         let before = std::mem::take(&mut self.offers);
@@ -632,6 +686,7 @@ mod tests {
             count: 3,
             size: 9,
             ends: None,
+            opened: None,
             link: Link::Code(Code::random()).url(),
         }
     }
@@ -705,6 +760,53 @@ mod tests {
         assert_eq!(ann.apply(Change::Close(7)), [&*b]);
         visit(&mut ann, &mut bob, true);
         assert!(bob.friend(&a).unwrap().offers.is_empty());
+    }
+
+    #[test]
+    fn a_share_that_opens_again_asks_the_same_friends_again() {
+        let (mut ann, mut bob) = friends();
+        let (a, b) = (ann.code.clone(), bob.code.clone());
+        ann.apply(Change::Invite {
+            id: 7,
+            code: b.clone(),
+            invited: true,
+        });
+        ann.apply(Change::Offer(offer(7)));
+        visit(&mut ann, &mut bob, true);
+        bob.apply(Change::Answer {
+            code: a.clone(),
+            id: 7,
+            accept: true,
+        });
+        visit(&mut bob, &mut ann, true);
+        assert_eq!(ann.mine[&7].answers[&b], Some(true));
+
+        assert_eq!(ann.apply(Change::Pause(7)), [&*b]);
+        assert!(ann.apply(Change::Pause(7)).is_empty());
+        visit(&mut ann, &mut bob, true);
+        assert!(bob.friend(&a).unwrap().offers.is_empty());
+        assert_eq!(ann.apply(Change::Offer(offer(7))), [&*b]);
+        visit(&mut ann, &mut bob, true);
+        let again = &bob.friend(&a).unwrap().offers[0];
+        assert_eq!((again.answer, again.offer.link.as_str()), (None, ""));
+        assert_eq!(ann.mine[&7].answers[&b], None);
+    }
+
+    #[test]
+    fn only_friends_learn_what_wakes_a_phone() {
+        let (mut ann, mut bob) = (person("Ann"), person("Bob"));
+        ann.apply(Change::Wake(Some("dQw4:APA91b-x_Y".into())));
+        bob.apply(Change::Ask(ann.card_for(false)));
+        visit(&mut bob, &mut ann, true);
+        assert_eq!(bob.friends[0].wake, None);
+        assert!(bob.knows(&ann.code) && !bob.knows(Code::random().as_str()));
+        ann.apply(Change::Accept(bob.code.clone()));
+        visit(&mut ann, &mut bob, true);
+        assert_eq!(bob.friends[0].wake.as_deref(), Some("dQw4:APA91b-x_Y"));
+        // A new one is told, and one that is no such thing is not kept.
+        assert_eq!(ann.apply(Change::Wake(Some("a b\n".into()))), [&*bob.code]);
+        visit(&mut ann, &mut bob, true);
+        assert_eq!(bob.friends[0].wake, None);
     }
 
     #[test]
@@ -814,6 +916,7 @@ mod tests {
                 name: name.into(),
                 photo: Some(photo.into()),
             },
+            wake: None,
         };
         let ask = |card| Greeting::Befriend {
             token: owner_token(),

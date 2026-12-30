@@ -12,13 +12,15 @@ use std::pin::pin;
 use std::rc::Rc;
 use tailsend_core::bridge::FromWorker;
 use tailsend_core::friends::{Book, Change, Circle, RETRIES, look, sync, welcome};
-use tailsend_core::{Code, FRIENDS_PORT, Locker};
+use tailsend_core::{Code, FRIENDS_PORT, Locker, WAKE_PATH};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
 
 /// Friends tell each other of news at once, so this only catches what got lost.
 const VISIT_EVERY_MS: u32 = 600_000;
 const PATIENCE_MS: u32 = 45_000;
+/// How long a friend's phone may take to answer before it is woken.
+const ASLEEP_AFTER_MS: u32 = 6_000;
 /// Upstream keeps a place for everyone who ever visited, and has 1024.
 const MOST_VISITORS: u32 = 500;
 
@@ -50,8 +52,12 @@ impl Friends {
     }
 
     pub fn change(&self, change: Change) {
+        let offers = matches!(
+            change,
+            Change::Offer(_) | Change::Invite { invited: true, .. }
+        );
         let codes = self.with(|book| book.apply(change));
-        self.visit(codes, true);
+        self.visit(codes, true, offers);
     }
 
     pub fn look(&self, code: String) {
@@ -62,17 +68,41 @@ impl Friends {
         });
     }
 
-    fn visit(&self, codes: Vec<String>, news: bool) {
+    fn visit(&self, codes: Vec<String>, news: bool, wake: bool) {
         for code in codes {
             let friends = self.clone();
             spawn_local(async move {
-                for pause in RETRIES {
-                    if in_time(sync(&friends, &code, news)).await.is_ok() {
-                        return;
-                    }
-                    TimeoutFuture::new(pause * 1000).await;
+                let visiting = pin!(friends.keep_visiting(&code, news));
+                if !wake {
+                    return visiting.await;
+                }
+                let asleep = TimeoutFuture::new(ASLEEP_AFTER_MS);
+                if let Either::Right(((), visiting)) = select(visiting, asleep).await {
+                    friends.wake_phone(&code).await;
+                    visiting.await;
                 }
             });
+        }
+    }
+
+    async fn keep_visiting(&self, code: &str, news: bool) {
+        for pause in RETRIES {
+            if in_time(sync(self, code, news)).await.is_ok() {
+                return;
+            }
+            TimeoutFuture::new(pause * 1000).await;
+        }
+    }
+
+    /// Has a friend's phone start TailSend, which then asks this page what is new.
+    async fn wake_phone(&self, code: &str) {
+        let wake = {
+            let book = self.0.book.borrow();
+            book.friend(code).and_then(|friend| friend.wake.clone())
+        };
+        if let Some(wake) = wake {
+            // Without it the phone looks for itself after a while.
+            let _ = js::post(WAKE_PATH, &wake).await;
         }
     }
 
@@ -94,7 +124,7 @@ impl Friends {
                 }
                 let codes = self.0.book.borrow().to_visit();
                 // "I am back" is news, and makes them visit too.
-                self.visit(codes, true);
+                self.visit(codes, true, false);
                 TimeoutFuture::new(VISIT_EVERY_MS).await;
             }
             // Opens again under the same address, with all places free.
@@ -114,7 +144,7 @@ impl Friends {
                 let friends = friends.clone();
                 spawn_local(async move {
                     if let Ok(news) = in_time(welcome(&friends, conn)).await {
-                        friends.visit(news, false);
+                        friends.visit(news, false, false);
                     }
                 });
             };

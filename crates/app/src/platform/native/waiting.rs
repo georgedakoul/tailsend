@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 #[cfg(any(feature = "desktop", target_os = "linux"))]
 use std::time::Duration;
+use tailsend_core::Link;
 
 pub const ARGUMENT: &str = "--wait-for-friends";
 const APP: &str = "dev.koulouris.tailsend";
@@ -150,6 +151,7 @@ fn start_with_computer(program: &std::path::Path) -> std::io::Result<()> {
         let _ = show(
             t("TailSend tells you here"),
             t("When a friend sends you something."),
+            None,
         );
     }
     Ok(())
@@ -226,14 +228,16 @@ fn plain(text: &str) -> String {
 }
 
 /// Shows a notification that opens the window when it is clicked.
-pub fn show_notice(_: Notice, title: &str, hint: &str) {
-    if let Err(error) = show(title, hint) {
+pub fn show_notice(_: Notice, title: &str, hint: &str, link: Option<&Link>) {
+    // The same address as on the website, which leads to the app.
+    let link = link.map(Link::app_url);
+    if let Err(error) = show(title, hint, link) {
         eprintln!("showing a notification: {error}");
     }
 }
 
 #[cfg(target_os = "linux")]
-fn show(text: &str, hint: &str) -> Result<(), dbus::Error> {
+fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), dbus::Error> {
     use dbus::arg::{PropMap, Variant};
     use dbus::blocking::Connection;
     use dbus::message::MatchRule;
@@ -291,14 +295,14 @@ fn show(text: &str, hint: &str) -> Result<(), dbus::Error> {
             }
         }
         if end.load(Ordering::Relaxed) == CLICKED {
-            start(&[]);
+            start(link.as_deref().as_slice());
         }
     });
     Ok(())
 }
 
 #[cfg(windows)]
-fn show(text: &str, hint: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
     use windows::core::HSTRING;
@@ -313,9 +317,10 @@ fn show(text: &str, hint: &str) -> Result<(), Box<dyn std::error::Error>> {
     }
     // A click opens the same address as a link on the website does.
     let content = format!(
-        r#"<toast activationType="protocol" launch="{}://open/"><visual><binding template="ToastGeneric"><text>{}</text><text>{hint}</text></binding></visual></toast>"#,
-        super::APP_SCHEME,
+        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
+        plain(&link.unwrap_or_else(|| format!("{}://open/", super::APP_SCHEME))),
         plain(text),
+        plain(hint),
     );
     let document = XmlDocument::new()?;
     document.LoadXml(&HSTRING::from(content))?;
@@ -327,7 +332,7 @@ fn show(text: &str, hint: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// A click opens the app, as on its icon.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)] // The newer way refuses apps without a paid certificate.
-fn show(text: &str, hint: &str) -> Result<(), std::convert::Infallible> {
+fn show(text: &str, hint: &str, _: Option<String>) -> Result<(), std::convert::Infallible> {
     use objc2_foundation::{NSString, NSUserNotification, NSUserNotificationCenter};
     let notification = NSUserNotification::new();
     // Without a name of its own it would take the place of the one before.

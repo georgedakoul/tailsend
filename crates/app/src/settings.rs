@@ -3,7 +3,7 @@ use crate::platform::{self, Notice};
 use crate::words::{LANGUAGES, k, t};
 use dioxus::prelude::*;
 
-const NOTICES: [(Notice, &str, &str); 4] = [
+const NOTICES: [(Notice, &str, &str); 5] = [
     (
         Notice::Folders,
         k("Folders from friends"),
@@ -13,6 +13,11 @@ const NOTICES: [(Notice, &str, &str); 4] = [
         Notice::Requests,
         k("Friend requests"),
         k("When someone wants to be your friend."),
+    ),
+    (
+        Notice::Nearby,
+        k("People nearby"),
+        k("When you and someone you do not know yet are close and both visible nearby."),
     ),
     (
         Notice::TheirsEnds,
@@ -120,7 +125,7 @@ fn Notices() -> Element {
                 },
             }
         } else {
-            p { class: "muted", {t("While TailSend is closed, the phone looks for news about every 15 minutes, less often when it saves battery.")} }
+            p { class: "muted", {t("A friend's device wakes this phone through Google, which learns nothing but that. Where that is not possible, the phone looks for news about every 15 minutes.")} }
         }
     }
 }

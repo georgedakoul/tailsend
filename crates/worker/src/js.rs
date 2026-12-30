@@ -145,6 +145,16 @@ pub async fn call(object: &JsValue, name: &str) -> Result<JsValue> {
     JsFuture::from(promise).await.map_err(error)
 }
 
+/// Sends a text to the site.
+pub async fn post(path: &str, text: &str) -> Result<()> {
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&text.into());
+    let sending = crate::scope().fetch_with_str_and_init(path, &init);
+    JsFuture::from(sending).await.map_err(error)?;
+    Ok(())
+}
+
 pub async fn fetch(url: &str) -> Result<JsValue> {
     let response: web_sys::Response = JsFuture::from(crate::scope().fetch_with_str(url))
         .await

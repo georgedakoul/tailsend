@@ -6,7 +6,8 @@
   "kv_namespaces": [{ "binding": "LINKS", "id": "885c1e17ada643519d607fe784172596" }],
   "ratelimits": [
     { "name": "READS", "namespace_id": "4801", "simple": { "limit": 120, "period": 60 } },
-    { "name": "WRITES", "namespace_id": "4802", "simple": { "limit": 40, "period": 60 } }
+    { "name": "WRITES", "namespace_id": "4802", "simple": { "limit": 40, "period": 60 } },
+    { "name": "WAKES", "namespace_id": "4803", "simple": { "limit": 10, "period": 60 } }
   ],
   "routes": [{ "pattern": "tailsend.koulouris.dev", "custom_domain": true }],
   "workers_dev": false,

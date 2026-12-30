@@ -2,7 +2,7 @@
 //! it, so it lies where only this app, or on a PC only this user, can read it.
 
 use super::{
-    Hosting, Offered, PICTURE, Picked, Profile, Settings, Share, folder, picture_of, reopen,
+    Hosting, Offered, PICTURE, Picked, Profile, Settings, Share, folder, now_ms, picture_of, reopen,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use tailsend_core::bridge::Traffic;
 use tailsend_core::friends::Book;
 use tailsend_core::{Code, Folder, owner_token, random};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Saved {
     pub id: u64,
     pub folder: Folder,
@@ -24,6 +24,9 @@ pub struct Saved {
     pub preshared_key: [u8; 32],
     pub code: String,
     pub owner: String,
+    /// When it was opened again. Missing until then.
+    #[serde(default)]
+    pub opened: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,6 +45,7 @@ impl Saved {
             preshared_key: random(),
             code: Code::random().as_str().to_owned(),
             owner: owner_token(),
+            opened: None,
         }
     }
 
@@ -60,6 +64,10 @@ impl Saved {
         if let Err(error) = write() {
             eprintln!("saving a share: {error}");
         }
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.folder.ends.is_some_and(|ends| ends <= now_ms())
     }
 
     /// Opens the files again, and leaves out the ones that were deleted meanwhile.
@@ -92,6 +100,7 @@ impl Saved {
             name: self.folder.name.clone(),
             cover: self.folder.cover.as_ref().map(as_picture),
             ends: self.folder.ends,
+            opened: self.opened.unwrap_or(self.id),
             files: files
                 .map(|(n, entry)| Picked {
                     key: n as u64,
@@ -99,7 +108,11 @@ impl Saved {
                     preview: None,
                 })
                 .collect(),
-            hosting: Hosting::Opening,
+            hosting: if self.is_over() {
+                Hosting::Ended
+            } else {
+                Hosting::Opening
+            },
             traffic: Traffic::default(),
         }
     }
@@ -215,4 +228,12 @@ pub fn read_told() -> BTreeSet<String> {
 
 pub fn write_told(told: &BTreeSet<String>) {
     write("told.json", told);
+}
+
+pub fn read_suggested() -> BTreeSet<String> {
+    read("suggested.json")
+}
+
+pub fn write_suggested(suggested: &BTreeSet<String>) {
+    write("suggested.json", suggested);
 }

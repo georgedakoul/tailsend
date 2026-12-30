@@ -76,12 +76,16 @@ fn remembered() -> Data {
     data
 }
 
+fn is_hosting() -> bool {
+    DATA.with_borrow(|data| data.state.shares.iter().any(Share::is_live))
+}
+
 fn change(update: impl FnOnce(&mut Data)) {
     DATA.with_borrow_mut(|data| {
         update(data);
         data.state.revision += 1;
     });
-    let hosting = DATA.with_borrow(|data| !data.state.shares.is_empty());
+    let hosting = is_hosting();
     let awake = WAKE_LOCK.with_borrow(Option::is_some);
     if awake != (hosting || BUSY.get()) {
         stay_awake(!awake);
@@ -208,7 +212,7 @@ fn start_worker() -> Worker {
 
     let leaving =
         Closure::<dyn Fn(web_sys::BeforeUnloadEvent)>::new(|event: web_sys::BeforeUnloadEvent| {
-            let open = DATA.with_borrow(|data| !data.state.shares.is_empty());
+            let open = is_hosting();
             if open || BUSY.get() {
                 event.prevent_default();
             }
@@ -253,7 +257,10 @@ fn receive(message: FromWorker, beside: Option<JsValue>) {
             change_share(id, |share| share.hosting = Hosting::Failed(reason));
         }
         FromWorker::Traffic { id, traffic } => change_share(id, |share| share.traffic = traffic),
-        FromWorker::HostEnded(id) => stop(id),
+        FromWorker::HostEnded(id) => {
+            change_share(id, |share| share.hosting = Hosting::Ended);
+            change_book(Change::Pause(id));
+        }
         FromWorker::Book(book) => {
             if let Ok(json) = serde_json::to_string(&book.for_storage()) {
                 remember(FRIENDS, &json);
@@ -750,6 +757,16 @@ pub fn retry(id: u64) {
     if let Some((folder, files)) = offer {
         tell(ToWorker::Host { id, folder }, files);
     }
+}
+
+/// Opens a share again under the same link.
+pub fn open_again(id: u64, days: Option<u64>) {
+    let now = now_ms();
+    change_share(id, |share| {
+        share.ends = super::end_of(days, now);
+        share.opened = now;
+    });
+    retry(id);
 }
 
 pub fn stop(id: u64) {

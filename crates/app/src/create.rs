@@ -59,19 +59,10 @@ pub fn Create() -> Element {
                 }
             }
         }
-        fieldset { class: "choices",
-            legend { {t("Keep it open")} }
-            for (days , name) in DURATIONS {
-                label { key: "{name}",
-                    input {
-                        r#type: "radio",
-                        name: "days",
-                        checked: draft.days == days,
-                        onchange: move |_| platform::edit_draft(|draft| draft.days = days),
-                    }
-                    span { {t(name)} }
-                }
-            }
+        Durations {
+            legend: t("Keep it open"),
+            days: draft.days,
+            on_change: move |days| platform::edit_draft(|draft| draft.days = days),
         }
         p { class: "muted", {t("You can close it earlier at any time.")} }
         Invited { chosen: draft.friends.clone(), on_change: move |(code, invited)| {
@@ -93,6 +84,31 @@ pub fn Create() -> Element {
         div { class: "dock",
             button { class: "primary big", onclick: move |_| ui.replace(Page::Share(platform::start())), {t("Create link")} }
             Agree {}
+        }
+    }
+}
+
+/// How long a share stays open. `None` is until it is stopped.
+#[component]
+pub fn Durations(
+    legend: String,
+    days: Option<u64>,
+    on_change: EventHandler<Option<u64>>,
+) -> Element {
+    rsx! {
+        fieldset { class: "choices",
+            legend { "{legend}" }
+            for (choice , name) in DURATIONS {
+                label { key: "{name}",
+                    input {
+                        r#type: "radio",
+                        name: "days",
+                        checked: days == choice,
+                        onchange: move |_| on_change.call(choice),
+                    }
+                    span { {t(name)} }
+                }
+            }
         }
     }
 }

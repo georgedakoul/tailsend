@@ -1,7 +1,7 @@
 //! Serves one share over Tailcat and keeps its link alive.
 
 use super::road::{self, publish, withdraw};
-use super::{Hosting, RUNTIME, Saved, change, data, friends, now_ms, shares_changed, stop};
+use super::{Hosting, RUNTIME, Saved, change, data, friends, now_ms, pause, shares_changed};
 use std::fs::File;
 use std::io::{Error, Result};
 use std::sync::Arc;
@@ -98,7 +98,7 @@ async fn run(id: u64, turn: u64, offer: Arc<Offer>, patient: bool) {
     let mut renewed = Instant::now();
     while is_current(id, turn) {
         if offer.saved.folder.ends.is_some_and(|ends| ends <= now_ms()) {
-            return stop(id);
+            return pause(id);
         }
         if stored && renewed.elapsed() > RENEW_LINK {
             stored = publish(&code, owner, &address).await;

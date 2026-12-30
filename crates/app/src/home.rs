@@ -14,7 +14,8 @@ pub fn Home() -> Element {
             Welcome { unfinished: !state.draft.files.is_empty() }
         };
     }
-    let count = match state.shares.len() {
+    let live = state.shares.iter().filter(|share| share.is_live()).count();
+    let count = match live {
         0 => t("No open shares").into(),
         n => n_of(n, "1 open share|{n} open shares"),
     };
@@ -34,7 +35,7 @@ pub fn Home() -> Element {
                 Folder { key: "{share.id}", share: share.clone() }
             }
         }
-        if !state.shares.is_empty() {
+        if live > 0 {
             p { class: "notice", {t(platform::KEEP_OPEN)} }
         }
         SharedWithMe {}
@@ -50,7 +51,9 @@ fn Folder(share: Share) -> Element {
     let files = format::files(share.files.len());
     rsx! {
         li {
-            button { class: "folder-card", onclick: move |_| ui.open(Page::Share(id)),
+            button {
+                class: if share.is_live() { "folder-card" } else { "folder-card ended" },
+                onclick: move |_| ui.open(Page::Share(id)),
                 FolderPicture { src: cover }
                 span { class: "name title", "{share.name}" }
                 span { class: "muted", "{files}, {format::size(share.size())}" }
@@ -60,6 +63,10 @@ fn Folder(share: Share) -> Element {
                         Hosting::Failed(_) => rsx! {
                             i { class: "dot bad" }
                             {t("Could not open")}
+                        },
+                        Hosting::Ended => rsx! {
+                            i { class: "dot ended" }
+                            {t("Time is up")}
                         },
                         Hosting::Open(_) => rsx! {
                             i { class: "dot" }

@@ -1,5 +1,6 @@
+use crate::create::Durations;
 use crate::friends::Answers;
-use crate::platform::{self, Hosting};
+use crate::platform::{self, Hosting, Share};
 use crate::widgets::{Files, FolderPicture};
 use crate::words::{n_of, t};
 use crate::{Ui, format};
@@ -23,12 +24,13 @@ pub fn SharePage(id: u64) -> Element {
     };
     let first = share.files.iter().find_map(|file| file.preview.clone());
     let cover = share.cover.clone().or(first).as_deref().map(str::to_owned);
+    let live = share.is_live();
     let time = match share.ends {
         Some(ends) => format::time_left(ends, platform::now_ms()),
         None => t("Until you stop it").into(),
     };
     rsx! {
-        section { class: "open",
+        section { class: if live { "open" } else { "open ended" },
             div { class: "title-row",
                 FolderPicture { src: cover }
                 div {
@@ -68,25 +70,51 @@ pub fn SharePage(id: u64) -> Element {
                     }
                     p { class: "notice", {t(platform::KEEP_OPEN)} }
                 },
+                Hosting::Ended => rsx! {
+                    Again { share: share.clone() }
+                },
             }
             if stopping() {
-                div { class: "row", role: "group", "aria-label": t("Close this share?"),
+                div { class: "row", role: "group", "aria-label": if live { t("Close this share?") } else { t("Remove this folder?") },
                     button {
                         class: "danger",
                         onclick: move |_| {
                             platform::stop(id);
                             platform::go_back();
                         },
-                        {t("Close the link")}
+                        if live { {t("Close the link")} } else { {t("Remove")} }
                     }
-                    button { class: "secondary", onclick: move |_| stopping.set(false), {t("Keep it open")} }
+                    button { class: "secondary", onclick: move |_| stopping.set(false),
+                        if live { {t("Keep it open")} } else { {t("Keep")} }
+                    }
                 }
             } else {
-                button { class: "quiet bad", onclick: move |_| stopping.set(true), {t("Stop sharing")} }
+                button { class: "quiet bad", onclick: move |_| stopping.set(true),
+                    if live { {t("Stop sharing")} } else { {t("Remove")} }
+                }
             }
         }
-        Answers { id }
+        if live {
+            Answers { id }
+        }
         Files { files: share.files.clone() }
+    }
+}
+
+/// A share whose time was up, and the way to open it again.
+#[component]
+fn Again(share: Share) -> Element {
+    const DAY_MS: u64 = 86_400_000;
+    let id = share.id;
+    let last = share
+        .ends
+        .map(|ends| ends.saturating_sub(share.opened) / DAY_MS);
+    let mut days = use_signal(|| last);
+    rsx! {
+        p { class: "status", {t("Time is up")} }
+        p { class: "notice", {t("Nobody can open the link now. Open the folder again, and the same link works.")} }
+        Durations { legend: t("Open it again for"), days: days(), on_change: move |choice| days.set(choice) }
+        button { class: "primary big", onclick: move |_| platform::open_again(id, days()), {t("Open again")} }
     }
 }
 

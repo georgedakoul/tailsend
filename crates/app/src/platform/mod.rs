@@ -48,6 +48,8 @@ pub enum Hosting {
     Opening,
     Open(String),
     Failed(String),
+    /// Its time was up. It can be opened again.
+    Ended,
 }
 
 #[derive(Clone, PartialEq)]
@@ -56,6 +58,8 @@ pub struct Share {
     pub name: String,
     pub cover: Option<Picture>,
     pub ends: Option<u64>,
+    /// When it was opened, or opened again.
+    pub opened: u64,
     pub files: Vec<Picked>,
     pub hosting: Hosting,
     pub traffic: Traffic,
@@ -92,6 +96,8 @@ pub struct Settings {
     pub language: Option<String>,
     /// What not to notify about.
     pub quiet: BTreeSet<Notice>,
+    /// Whether people nearby may find this person, until it is switched off.
+    pub nearby: bool,
 }
 
 /// The kinds of notifications.
@@ -101,12 +107,12 @@ pub enum Notice {
     Folders,
     MineEnds,
     TheirsEnds,
+    Nearby,
 }
 
 /// Finding people over Bluetooth.
 #[derive(Clone, Default, PartialEq)]
 pub struct Nearby {
-    pub on: bool,
     pub found: Vec<Card>,
     /// Why it does not work.
     pub trouble: Option<String>,
@@ -177,12 +183,17 @@ impl Draft {
             id: now,
             name: self.title(),
             cover: self.cover,
-            ends: self.days.map(|days| now + days * DAY_MS),
+            ends: end_of(self.days, now),
+            opened: now,
             files: self.files,
             hosting: Hosting::Opening,
             traffic: Traffic::default(),
         }
     }
+}
+
+fn end_of(days: Option<u64>, now: u64) -> Option<u64> {
+    days.map(|days| now + days * DAY_MS)
 }
 
 impl Share {
@@ -210,8 +221,13 @@ impl Share {
             count: self.files.len(),
             size: self.size(),
             ends: self.ends,
+            opened: Some(self.opened),
             link: link.clone(),
         })
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.hosting != Hosting::Ended
     }
 
     pub fn size(&self) -> u64 {

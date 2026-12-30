@@ -5,6 +5,7 @@ use super::{Notice, RUNTIME, change, data, notify, reminders, saved, system};
 use crate::words::{t, tf};
 use std::collections::BTreeSet;
 use std::io::{Error, Result};
+use std::pin::pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -46,6 +47,9 @@ impl Circle for Here {
             drop(data);
             saved::write_book(&after);
             announce(&before, &after);
+            if before.has_friends() != after.has_friends() {
+                system::met_friends();
+            }
         }
         result
     }
@@ -80,9 +84,12 @@ fn announce(before: &Book, after: &Book) {
                 tf("{name} wants to share files with you", &parts),
             ),
         };
-        notify(kind, &title, t("Open TailSend to accept or decline."));
+        notify(kind, &title, t("Open TailSend to accept or decline."), None);
     }
 }
+
+/// How long a friend's phone may take to answer before it is woken.
+const ASLEEP_AFTER: Duration = Duration::from_secs(6);
 
 /// Continues with the friends of an earlier run.
 pub fn restore() {
@@ -92,6 +99,10 @@ pub fn restore() {
         data.state.book = book;
         data.state.book.me = data.state.profile.person();
         data.state.book.mine.retain(|id, _| open.contains(id));
+        let ended = data.state.shares.iter().filter(|share| !share.is_live());
+        for share in ended {
+            data.state.book.apply(Change::Pause(share.id));
+        }
     });
 }
 
@@ -103,17 +114,26 @@ pub fn meet_known() {
     }
 }
 
-/// Asks each friend once what is new, without being reachable for them.
+/// Asks each friend once what is new, without being reachable for them. Returns early when `first`
+/// news is enough.
 #[cfg(target_os = "android")]
-pub async fn look_for_news() {
+pub async fn look_for_news(first: bool) {
     let codes = data().state.book.to_visit();
-    let visits = codes.into_iter().map(|code| {
-        RUNTIME.spawn(async move {
-            let _ = tokio::time::timeout(PATIENCE, friends::sync(&Here, &code, false)).await;
-        })
-    });
-    for visit in visits.collect::<Vec<_>>() {
-        let _ = visit.await;
+    let before = super::SHOWN.load(Ordering::Relaxed);
+    let mut visits = tokio::task::JoinSet::new();
+    for code in codes {
+        visits.spawn_on(
+            async move {
+                let _ = tokio::time::timeout(PATIENCE, friends::sync(&Here, &code, false)).await;
+            },
+            RUNTIME.handle(),
+        );
+    }
+    while visits.join_next().await.is_some() {
+        if first && super::SHOWN.load(Ordering::Relaxed) != before {
+            // The others go on by themselves for as long as the process may run.
+            return visits.detach_all();
+        }
     }
 }
 
@@ -161,8 +181,17 @@ pub fn change_book(change: Change) {
     if matches!(change, Change::Ask(_) | Change::Accept(_)) {
         system::ask_to_notify();
     }
+    let offers = matches!(
+        change,
+        Change::Offer(_) | Change::Invite { invited: true, .. }
+    );
+    let parted = matches!(change, Change::Remove(_));
     let codes = Here.with(|book| book.apply(change));
-    visit(codes, true);
+    visit(codes, true, offers);
+    if parted {
+        // Someone who is no longer a friend must not go on waking this phone.
+        system::change_wake();
+    }
 }
 
 /// Tells the invited friends about a share that now has a link.
@@ -201,17 +230,43 @@ pub fn address() -> Option<String> {
     ADDRESS.lock().ok()?.clone()
 }
 
-fn visit(codes: Vec<String>, news: bool) {
+fn visit(codes: Vec<String>, news: bool, wake: bool) {
     for code in codes {
         RUNTIME.spawn(async move {
-            for pause in friends::RETRIES {
-                let visit = friends::sync(&Here, &code, news);
-                if matches!(tokio::time::timeout(PATIENCE, visit).await, Ok(Ok(()))) {
+            let mut visiting = pin!(keep_visiting(&code, news));
+            if wake {
+                if tokio::time::timeout(ASLEEP_AFTER, &mut visiting)
+                    .await
+                    .is_ok()
+                {
                     return;
                 }
-                tokio::time::sleep(Duration::from_secs(pause.into())).await;
+                wake_phone(&code).await;
             }
+            visiting.await;
         });
+    }
+}
+
+async fn keep_visiting(code: &str, news: bool) {
+    for pause in friends::RETRIES {
+        let visit = friends::sync(&Here, code, news);
+        if matches!(tokio::time::timeout(PATIENCE, visit).await, Ok(Ok(()))) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(pause.into())).await;
+    }
+}
+
+/// Has a friend's phone start TailSend, which then asks this device what is new.
+async fn wake_phone(code: &str) {
+    let wake = data()
+        .state
+        .book
+        .friend(code)
+        .and_then(|friend| friend.wake.clone());
+    if let Some(wake) = wake {
+        road::knock(wake).await;
     }
 }
 
@@ -221,7 +276,7 @@ async fn run() {
         let welcome = async |stream| {
             let welcome = friends::welcome(&Here, stream);
             if let Ok(Ok(news)) = tokio::time::timeout(PATIENCE, welcome).await {
-                visit(news, false);
+                visit(news, false, false);
             }
         };
         match road::listen(key, preshared_key, FRIENDS_PORT, welcome).await {
@@ -249,7 +304,7 @@ async fn run() {
         if VISIBLE.load(Ordering::Relaxed) {
             let codes = data().state.book.to_visit();
             // "I am back" is news, and makes them visit too.
-            visit(codes, true);
+            visit(codes, true, false);
         }
         let _ = tokio::time::timeout(VISIT_EVERY, WAKE.notified()).await;
     }

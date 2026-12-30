@@ -2,6 +2,8 @@
 
 use crate::js;
 use js_sys::Uint8Array;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{Error, Result};
 use tailsend_core::{Code, Link, Locker, owner_token};
 use wasm_bindgen::JsCast;
@@ -15,9 +17,25 @@ pub struct ShortLink {
     owner: String,
 }
 
+thread_local! {
+    /// The links of this page's shares, by the number of the share.
+    static LINKS: RefCell<HashMap<u64, (Code, String)>> = RefCell::default();
+}
+
+/// The share is gone, and will not open again.
+pub fn forget(id: u64) {
+    LINKS.with_borrow_mut(|links| links.remove(&id));
+}
+
 impl ShortLink {
-    pub fn new() -> Self {
-        Self::existing(Code::random(), owner_token())
+    /// The link of a share, the same one whenever it opens again.
+    pub fn of_share(id: u64) -> Self {
+        let (code, owner) = LINKS.with_borrow_mut(|links| {
+            let link = links.entry(id);
+            link.or_insert_with(|| (Code::random(), owner_token()))
+                .clone()
+        });
+        Self::existing(code, owner)
     }
 
     pub fn existing(code: Code, owner: String) -> Self {
