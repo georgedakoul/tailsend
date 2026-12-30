@@ -1,5 +1,8 @@
 # A closed phone looks for news itself, and nobody pushes
 
+Superseded in part by ADR 0009: friends now wake a phone through Google. The job remains for phones without
+Google services and for folders that close soon.
+
 People expect a notification when a friend sends them something. The usual way is Firebase: a server of
 ours tells Google's, which wakes the phone. It arrives within seconds, but both would learn who sends
 something to whom and when, and the privacy policy says that nobody does.

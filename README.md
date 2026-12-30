@@ -28,13 +28,13 @@ choose how long it stays open: 1, 3, 7 or 30 days, or until you stop it. Press C
 the link or show the QR code. You can have several shares open at once and stop each one at any time.
 
 **Friends** get folders without a link. Add someone by letting them scan the QR code on your Friends
-page, by opening their link, or with **Visible nearby**, which finds people around you over Bluetooth
-in the Android and desktop apps. They have to accept first. Then choose them when you make a share,
+page, by opening their link, or with **Visible nearby**, which finds people around you over Bluetooth,
+also while the app is closed, and tells you once about each of them. It works in the Android and desktop apps. They have to accept first. Then choose them when you make a share,
 and they are asked again: they see who offers how many files, and nothing else until they accept. You
 see their answer on the share. Accepted folders appear under Shared with you. On a computer a small part
 of TailSend waits for friends after you close the window, starts with the computer, and shows a
-notification when one of them sends you something. With the Android app closed, the phone looks for news
-about every 15 minutes.
+notification when one of them sends you something. With the Android app closed, their device wakes
+yours through Google, which learns only that. The phone then asks their device what is new.
 
 **Settings,** on the Profile page, has the language and what you are notified about: folders and requests
 from friends, and folders that close soon, yours or a friend's you have not saved. TailSend speaks
@@ -115,7 +115,8 @@ sequenceDiagram
    file from disk as it goes out, unchanged. Nothing outside the chosen files can be asked for.
 5. **The recipient writes to disk as bytes arrive.** They go to the chosen folder, or to the
    browser's private storage first. An interrupted file continues where it stopped.
-6. **Stop ends everything.** The key is thrown away, so the old link can never work again.
+6. **Stop ends everything.** The key is thrown away, so the old link can never work again. A share whose
+   time is up only closes: it turns grey, and its owner can open it again under the same link.
 7. **The apps remember open shares.** Their keys and the places of their files are kept in the app's
    private storage, so after a restart each share returns with the same link. Files that were
    deleted or edited meanwhile are left out.
@@ -133,9 +134,8 @@ sequenceDiagram
 
 ## Limits worth knowing
 
-- **A phone with TailSend closed hears of a folder within about 15 minutes,** or later when it saves
-  battery, and of a friend request when the app is opened. An instant push needs a server that knows both
-  of you, and there is none. A computer that is on hears at once.
+- **A phone without Google services hears of a folder within about 15 minutes,** or later when it saves
+  battery. Others are woken within seconds. A friend request waits until the app is opened.
 - **Friends of a browser live in that browser.** Clearing its data clears them, and one tab at a time
   can use them.
 - **Visible nearby needs Bluetooth on both sides,** and no browser has it, so an iPhone uses the QR code

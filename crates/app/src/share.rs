@@ -1,4 +1,4 @@
-use crate::create::Durations;
+use crate::create::{DURATIONS, Durations};
 use crate::friends::Answers;
 use crate::platform::{self, Hosting, Share};
 use crate::widgets::{Files, FolderPicture};
@@ -106,10 +106,12 @@ pub fn SharePage(id: u64) -> Element {
 fn Again(share: Share) -> Element {
     const DAY_MS: u64 = 86_400_000;
     let id = share.id;
+    // As long as last time, unless that is not one of the choices.
     let last = share
         .ends
         .map(|ends| ends.saturating_sub(share.opened) / DAY_MS);
-    let mut days = use_signal(|| last);
+    let known = DURATIONS.iter().any(|(days, _)| *days == last);
+    let mut days = use_signal(|| if known { last } else { Some(1) });
     rsx! {
         p { class: "status", {t("Time is up")} }
         p { class: "notice", {t("Nobody can open the link now. Open the folder again, and the same link works.")} }

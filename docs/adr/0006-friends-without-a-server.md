@@ -13,5 +13,5 @@ side and checked again by the receiving side, so that neither a curious nor a ho
 content in front of a person who has not asked for it.
 
 People nearby are found over Bluetooth by a service number that holds a code made for the occasion and
-changed every 15 minutes. It is the one form that Android, Windows, macOS and Linux can all send. A
+changed every hour (every 15 minutes before 0.8, when people were only visible while they looked on). It is the one form that Android, Windows, macOS and Linux can all send. A
 Mac cannot send arbitrary data. Browsers cannot send at all, so an iPhone uses the QR code or the link.

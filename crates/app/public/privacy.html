@@ -23,7 +23,7 @@
 <ul>
   <li>Your name and photo in TailSend. The name is made up at random until you change it.</li>
   <li>Your friends, with their names and photos, and the folders they offered you.</li>
-  <li>In the apps, the keys of your open shares and where their files are, so that a share returns after a restart.</li>
+  <li>In the apps, the keys of your shares and where their files are, so that a share returns after a restart. A share whose time is up stays listed, closed, until you open it again or remove it.</li>
   <li>Files that are being saved, until they are complete.</li>
 </ul>
 <p>I never receive any of this. To erase it, clear the site data in your browser, or clear the app's data or uninstall it on Android. On a computer, delete the TailSend folder among your app data, because uninstalling may leave it there. Turn off "Also when TailSend is closed" in Settings first.</p>
@@ -39,18 +39,20 @@
   <tr><th>Who</th><th>What they handle</th><th>Why</th></tr>
   <tr><td>Cloudflare, which hosts the website and the short links for me</td><td>Your IP address and ordinary technical details of a visit, such as your browser. Technical reports from your browser when a connection to the site fails. For each open share, for your Friends page and while you are visible nearby, one encrypted record with the network address of your device in TailSend. The key to it is in the link and never reaches the server.</td><td>To deliver the site, protect it from abuse and make short links work. A record is deleted when the share stops, and at the latest two days after your device last renewed it.</td></tr>
   <tr><td>The relays of Tailscale, and the site tailcat.dev that lists them</td><td>The IP addresses of the devices, when they connect and how much data passes. The contents are encrypted and the relays cannot read them.</td><td>To join two devices that cannot reach each other directly.</td></tr>
+  <tr><td>Google (Firebase Cloud Messaging), only for the Android app and only once you have a friend</td><td>A code that Google makes up for this installation of TailSend, the app's version, and the moments when a friend's device wakes your phone. Google does not learn from me who the friend is or what it is about: the message says nothing.</td><td>To tell you within seconds that a friend offers you a folder while the app is closed. The code goes to your friends' devices. When one of them uses it, it passes through my server at Cloudflare, which does not store it.</td></tr>
   <tr><td>GitHub</td><td>What any website sees of a visit.</td><td>Only when you download an app or open the project's page.</td></tr>
 </table>
-<p>I keep no logs of visits and no list of users. I use your IP address only to limit how many requests one visitor can make per minute, and I do not store it. These companies follow their own privacy policies: <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a>, <a href="https://tailscale.com/privacy-policy">Tailscale</a>, <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a>. They are based in the United States and work worldwide, so this technical data may be handled outside the European Economic Area.</p>
+<p>I keep no logs of visits and no list of users. I use your IP address only to limit how many requests one visitor can make per minute, and I do not store it. These companies follow their own privacy policies: <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a>, <a href="https://tailscale.com/privacy-policy">Tailscale</a>, <a href="https://firebase.google.com/support/privacy">Google</a>, <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a>. They are based in the United States and work worldwide, so this technical data may be handled outside the European Economic Area.</p>
 <p>I do not sell data or give it to anyone else.</p>
 
 <h2>Permissions of the Android app</h2>
 <ul>
   <li><b>Photos and files:</b> TailSend sees only what you pick. It does not ask for access to your whole gallery.</li>
   <li><b>Notifications:</b> to show that a share is open, with a button to stop it, and to tell you about friends and folders that close soon. You choose the kinds in Settings.</li>
-  <li><b>Nearby devices (Bluetooth):</b> only while you switch on Visible nearby. Your phone then sends a random code that changes every 15 minutes, and people close to you who are visible too can see your name and photo.</li>
+  <li><b>Nearby devices (Bluetooth):</b> only while Visible nearby is on. It stays on until you turn it off, also when the app is closed, and a notification shows it. Your phone then sends a random code that changes every hour, and people close to you who are visible too can see your name and ask to be your friend.</li>
   <li><b>Location, on Android 10 and 11 only:</b> those versions ask for it before any app may search over Bluetooth. TailSend never reads your location.</li>
-  <li><b>Running in the background and starting with the phone:</b> to keep your open shares available until you stop them. Once you have friends, the closed app also looks about every 15 minutes whether one of them offers you a folder. It asks their devices, not a server that knows about you.</li>
+  <li><b>Running in the background and starting with the phone:</b> to keep your open shares available until you stop them. Once you have friends, the closed app also looks from time to time whether one of them offers you a folder. It asks their devices, not a server that knows about you.</li>
+  <li><b>Being woken by friends:</b> through Google, as described above. Turn off Folders from friends in Settings and the code is deleted. If you remove a friend, your phone gets a new one that they do not have. Phones without Google services do without.</li>
 </ul>
 
 <h2>The apps for computers</h2>

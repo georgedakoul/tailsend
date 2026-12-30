@@ -6,7 +6,7 @@ use crate::words::{k, t};
 use crate::{Page, Ui, format};
 use dioxus::prelude::*;
 
-const DURATIONS: [(Option<u64>, &str); 5] = [
+pub const DURATIONS: [(Option<u64>, &str); 5] = [
     (None, k("Until I stop it")),
     (Some(1), k("1 day")),
     (Some(3), k("3 days")),

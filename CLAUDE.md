@@ -5,7 +5,7 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 25, 15 and 4 passed.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 27, 15 and 5 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.
@@ -46,6 +46,9 @@ design, `docs/adr/` the decisions.
 - Every text on the screen goes through `words.rs` (`t`, `tf`, `n_of`, `k`, and `say` in Kotlin). The English is the key
   in `crates/app/lang/*.json`, and a test names what each language lacks. `LIST_TEXTS=<file>` writes all keys.
 - `cmd jobscheduler run -f dev.koulouris.tailsend 2` makes an emulator look for news at once, also with the app closed.
+- Waking a phone (ADR 0009) needs the Worker secret `FCM_ACCOUNT`. The emulator image has Google services, so it can be
+  tested there, also in deep sleep: `dumpsys deviceidle force-idle`.
+- Two emulators beside other work overload this laptop. An app that stops responding then waits for graphics.
 - The site stores each visit to a code in KV, which allows 1000 writes a day for free. The job that looks for news
   only reads, so keep `publish` out of it.
 - Text fields use `initial_value`. A controlled `value` loses letters under fast typing on Android.

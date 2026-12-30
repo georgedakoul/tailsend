@@ -37,10 +37,11 @@ Good to know: your phone has to be on and online while others download. When two
 - **Target audience:** 16 to 17, and 18 and over. The terms say 16.
 - **Content rating:** a tool that lets users exchange content. Users can interact, content is not moderated in
   advance, people can be blocked (Friends, Remove) and reported (Profile, and in every received folder).
-- **Data safety:** no data collected and none shared. Files, names and photos travel encrypted from end to end
-  between users, which the form exempts. The record behind a short link is encrypted with a key that only the
-  link holds. IP addresses are used to deliver and to limit requests, never to find a location or a person.
-  Data is encrypted in transit. There are no accounts, so there is no account to delete.
+- **Data safety:** collects "Device or other IDs": the Firebase installation and its token, for app functionality,
+  not shared, encrypted in transit, and the person can choose (they come with the first friend, and go with the
+  switch Folders from friends). Everything else is exempt: files, names and photos travel encrypted from end to
+  end, and the record behind a short link is encrypted with a key that only the link holds. IP addresses are used
+  to deliver and to limit requests, never to find a location. There are no accounts.
 - **Foreground service, special use.** What it does: "The user picks files and presses Create link. The app
   then serves those files directly from the phone to the people who open the link, until the user presses
   Stop. There is no server that holds a copy." If it is deferred or interrupted: "The link the user has just
@@ -50,6 +51,11 @@ Good to know: your phone has to be on and online while others download. When two
   the app is in the background, and Stop all.
 
 - **Video link:** https://github.com/georgedakoul/tailsend/blob/main/docs/images/background-service.mp4
+
+- **Foreground service, connected device.** What it does: "The user turns on Visible nearby on the Friends page. The
+  app then sends and hears Bluetooth signals to find people nearby who turned it on too, and suggests them as
+  friends." If deferred or interrupted: "People next to each other do not find each other." The user turns it on,
+  sees a permanent notification and can turn it off there.
 
 ## Signing
 
