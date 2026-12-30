@@ -55,7 +55,8 @@ Good to know: your phone has to be on and online while others download. When two
 - **Foreground service, connected device.** What it does: "The user turns on Visible nearby on the Friends page. The
   app then sends and hears Bluetooth signals to find people nearby who turned it on too, and suggests them as
   friends." If deferred or interrupted: "People next to each other do not find each other." The user turns it on,
-  sees a permanent notification and can turn it off there.
+  sees a permanent notification and can turn it off there. Video:
+  https://github.com/georgedakoul/tailsend/blob/main/docs/images/nearby-service.mp4
 
 ## Signing
 
