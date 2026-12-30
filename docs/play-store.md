@@ -47,8 +47,13 @@ Good to know: your phone has to be on and online while others download. When two
   service, sees a permanent notification and can stop it there." Video: a share being made, a download while
   the app is in the background, and Stop all.
 
+- **Video link:** https://github.com/georgedakoul/tailsend/blob/main/docs/images/background-service.mp4
+
 ## Signing
 
-Play App Signing must use our own key, exported from the keystore in 1Password. With a key made by Google,
+Play App Signing uses our own key, handed over on 30 December 2026 with Google's PEPK tool. Google had made one
+of its own when the app was created. With that key,
 installed copies could not update, and links would stop opening in the app because `assetlinks.json` names ours.
 `scripts/build-android.sh` writes `tailsend.aab`, signed with the same key.
+
+"Automatic protection" is off, because it adds Google's code to the app after we tested it. It is on for new apps.
