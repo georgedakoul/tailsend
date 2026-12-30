@@ -1,3 +1,4 @@
 [submodule "vendor/tailcat-rs"]
 	path = vendor/tailcat-rs
-	url = https://github.com/spullara/tailcat-rs.git
+	url = https://github.com/georgedakoul/tailcat-rs.git
+	branch = tailsend
