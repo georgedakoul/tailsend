@@ -57,15 +57,28 @@ pub fn Friends() -> Element {
         }
         section { class: "block",
             h2 { {t("Add a friend")} }
-            p { class: "muted", {t("Let them scan your code, or open the link they send you.")} }
+            p { class: "muted", {t("Open the link they send you, or let them scan the code on your Profile page.")} }
             AddByLink {}
-            if let Some(code) = Code::parse(&book.code) {
+        }
+    }
+}
+
+/// The code that others scan to become a friend.
+#[component]
+pub fn MyCode() -> Element {
+    let ui = use_context::<Ui>();
+    use_hook(platform::meet);
+    let code = Code::parse(&ui.state.read().book.code);
+    rsx! {
+        if let Some(code) = code {
+            section { class: "block",
+                h2 { {t("Your code")} }
                 div { class: "open my-code",
                     LinkCard { link: Link::Person(code).url() }
                 }
-            }
-            p { class: "notice",
-                {t("Someone with your code can only ask. They see your name, and nothing else until you accept.")}
+                p { class: "notice",
+                    {t("Someone with your code can only ask. They see your name, and nothing else until you accept.")}
+                }
             }
         }
     }

@@ -297,7 +297,10 @@ pub fn allow_notices() {}
 pub(super) fn ask_to_notify() {}
 /// Only a phone has to be woken.
 pub(super) fn change_wake() {}
-pub(super) fn settings_changed() {}
+/// Being visible nearby is a reason to wait too.
+pub(super) fn settings_changed() {
+    waiting::met_friends();
+}
 
 /// The languages of the system, the preferred one first.
 pub fn languages() -> Vec<String> {

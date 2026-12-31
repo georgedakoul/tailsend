@@ -37,14 +37,20 @@ pub fn set_waiting(on: bool) {
     met_friends();
 }
 
-/// There is someone to hear from, so from now on this starts with the computer.
+/// Whether there is anyone to hear from.
+fn is_needed() -> bool {
+    let state = &super::super::data().state;
+    state.settings.nearby || !state.book.friends.is_empty()
+}
+
+/// Starts with the computer from the first friend on.
 pub fn met_friends() {
     // A test with its own folder must not change how the computer starts.
     if std::env::var_os("TAILSEND_DATA").is_some() {
         return;
     }
     let changed = match program() {
-        Some(program) if waits() => start_with_computer(&program),
+        Some(program) if waits() && is_needed() => start_with_computer(&program),
         _ => stay_out_of_start(),
     };
     if let Err(error) = changed {
@@ -96,8 +102,7 @@ pub fn wait_for_friends() {
 /// The window closes, and leaves the friends to a process without one.
 #[cfg(feature = "desktop")]
 pub fn take_over() {
-    let used = !super::super::data().state.book.code.is_empty();
-    if used && waits() {
+    if waits() && is_needed() {
         start(&[ARGUMENT]);
     }
 }

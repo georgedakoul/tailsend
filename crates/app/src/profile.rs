@@ -1,3 +1,4 @@
+use crate::friends::MyCode;
 use crate::platform::{self, Slot};
 use crate::widgets::{Avatar, Icon, Symbol};
 use crate::words::t;
@@ -19,6 +20,7 @@ pub fn ProfilePage() -> Element {
                 {t("People who open your links see this name and photo. It is kept only on this device.")}
             }
         }
+        MyCode {}
         ul { class: "rows",
             li {
                 button { class: "link-row", onclick: move |_| ui.open(Page::Settings), {t("Settings")} }

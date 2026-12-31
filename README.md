@@ -27,7 +27,7 @@ everything else. Android removes the location from photos picked in Gallery, and
 choose how long it stays open: 1, 3, 7 or 30 days, or until you stop it. Press Create link, then send
 the link or show the QR code. You can have several shares open at once and stop each one at any time.
 
-**Friends** get folders without a link. Add someone by letting them scan the QR code on your Friends
+**Friends** get folders without a link. Add someone by letting them scan the QR code on your Profile
 page, by opening their link, or with **Visible nearby**, which finds people around you over Bluetooth,
 also while the app is closed, and tells you once about each of them. It works in the Android and desktop apps. They have to accept first. Then choose them when you make a share,
 and they are asked again: they see who offers how many files, and nothing else until they accept. You

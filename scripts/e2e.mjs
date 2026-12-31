@@ -225,6 +225,7 @@ assert.deepEqual(saved, expected);
 console.log(`folder save: ${megabytes} MB in ${seconds.toFixed(1)} s, including 1.5 s offline`);
 
 // The page speaks the language of the browser, and another one when asked to.
+const kept = new Set(records.keys());
 const greek = await browser.newContext({ locale: "el-GR", viewport: phone, deviceScaleFactor: 2 });
 const reader = await greek.newPage();
 reader.on("pageerror", (error) => errors.push(String(error)));
@@ -247,6 +248,8 @@ assert.equal(await reader.locator("html").getAttribute("lang"), "de");
 await reader.reload();
 await reader.getByRole("button", { name: "Profil" }).waitFor();
 await greek.close();
+// Their Profile page gave them a code for friends, whose record outlives the visit by two days.
+for (const id of records.keys()) if (!kept.has(id)) records.delete(id);
 
 const desktop = await open(origin + "/" + new URL(link).hash, { width: 1280, height: 800 });
 await desktop.waitForFunction(() => document.querySelectorAll(".preview img").length === 3, null, { timeout: 60_000 });
@@ -334,8 +337,10 @@ async function friends() {
   };
   const tab = (page, name) => page.getByRole("button", { name, exact: true }).click();
   const ann = await join_("Ann");
-  await tab(ann, "Friends");
+  await tab(ann, "Profile");
   const code = await ann.locator(".my-code .link").innerText();
+  await shot(ann, "my-code");
+  await tab(ann, "Friends");
   assert.match(code, /#@[1-9A-HJ-NP-Za-km-z]{10}$/);
   await shot(ann, "friends-empty");
   const bob = await join_("Bob");
