@@ -48,6 +48,8 @@ design, `docs/adr/` the decisions.
 - `cmd jobscheduler run -f dev.koulouris.tailsend 2` makes an emulator look for news at once, also with the app closed.
 - Waking a phone (ADR 0009) needs the Worker secret `FCM_ACCOUNT`. The emulator image has Google services, so it can be
   tested there, also in deep sleep: `dumpsys deviceidle force-idle`.
+  Two emulators from one AVD are one phone to Google: a wake-up goes to the other one, which has no TailSend, and the
+  token then answers `NotRegistered`. Use an AVD of its own.
 - Two emulators beside other work overload this laptop. An app that stops responding then waits for graphics.
 - The site stores each visit to a code in KV, which allows 1000 writes a day for free. The job that looks for news
   only reads, so keep `publish` out of it.
