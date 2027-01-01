@@ -159,6 +159,7 @@ fn start_with_computer(program: &std::path::Path) -> std::io::Result<()> {
             t("TailSend tells you here"),
             t("When a friend sends you something."),
             None,
+            None,
         );
     }
     Ok(())
