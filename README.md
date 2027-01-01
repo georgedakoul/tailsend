@@ -125,8 +125,8 @@ sequenceDiagram
    friends hold a secret between them that proves who is visiting. No server knows who is friends with
    whom. While both apps are open, news travels at once, otherwise when the other one opens.
 9. **Nothing arrives before it is accepted.** Until then the sender's device does not send the folder's
-   name, its picture or its link, and the receiving one drops them if it does. Photos of people travel
-   between friends only.
+   name, its picture or its link, and the receiving one drops them if it does. A person's photo
+   goes to their friends and to those they ask to become one.
 
 | People nearby | An offered folder |
 | :---: | :---: |

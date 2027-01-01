@@ -46,12 +46,13 @@ mime_guess = "2"
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 webbrowser = "1"
 
-# All three were in the program already, below the Bluetooth and clipboard crates.
+# All of these were in the program already, below the Bluetooth and clipboard crates.
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSLocale", "NSString", "NSUserNotification"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSLocale", "NSString", "NSUserNotification"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation_Collections", "System_UserProfile", "UI_Notifications"] }

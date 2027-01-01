@@ -188,10 +188,10 @@ pub fn set_page_language(code: &str) {
 }
 
 /// Shows a notification that leads to a link or just into the app, unless the person does not want
-/// this kind.
-fn notify(kind: Notice, title: &str, hint: &str, link: Option<&Link>) {
+/// this kind. The photo is of who it is about, as base64.
+fn notify(kind: Notice, title: &str, hint: &str, link: Option<&Link>, photo: Option<&str>) {
     if !data().state.settings.quiet.contains(&kind) {
-        system::show_notice(kind, title, hint, link);
+        system::show_notice(kind, title, hint, link, photo);
         SHOWN.fetch_add(1, Ordering::Relaxed);
     }
 }

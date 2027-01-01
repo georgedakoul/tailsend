@@ -84,7 +84,10 @@ fn announce(before: &Book, after: &Book) {
                 tf("{name} wants to share files with you", &parts),
             ),
         };
-        notify(kind, &title, t("Open TailSend to accept or decline."), None);
+        let friend = after.friend(code);
+        let photo = friend.and_then(|friend| friend.person.photo.as_deref());
+        let hint = t("Open TailSend to accept or decline.");
+        notify(kind, &title, hint, None, photo);
     }
 }
 

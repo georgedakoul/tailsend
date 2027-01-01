@@ -190,7 +190,13 @@ pub fn waits() -> bool {
 }
 pub fn set_waiting(_: bool) {}
 
-pub(super) fn show_notice(kind: Notice, title: &str, hint: &str, link: Option<&Link>) {
+pub(super) fn show_notice(
+    kind: Notice,
+    title: &str,
+    hint: &str,
+    link: Option<&Link>,
+    photo: Option<&str>,
+) {
     // The phone has a switch for each of these too, by this name.
     let (channel, name) = match kind {
         Notice::Folders | Notice::Requests => ("friends", t("Friends")),
@@ -206,9 +212,10 @@ pub(super) fn show_notice(kind: Notice, title: &str, hint: &str, link: Option<&L
             text(title)?,
             text(hint)?,
             text(&link)?,
+            text(photo.unwrap_or_default())?,
         ];
         let arguments = texts.each_ref().map(|text| JValue::from(&**text));
-        let kind = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V";
+        let kind = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V";
         env.call_static_method(class, "notify", kind, &arguments)
             .map(drop)
     });
@@ -514,7 +521,7 @@ extern "system" fn Java_dev_dioxus_main_Bridge_woken(_: JNIEnv, _: JObject) {
     if SHOWN.load(Ordering::Relaxed) == before && !friends::is_watched() {
         let title = t("A friend wants to share files with you");
         let hint = t("Open TailSend to accept or decline.");
-        notify(Notice::Folders, title, hint, None);
+        notify(Notice::Folders, title, hint, None, None);
     }
 }
 

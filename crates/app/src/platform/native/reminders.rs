@@ -111,7 +111,7 @@ pub fn look() {
                 t("Save what you want before then."),
             ),
         };
-        super::notify(due.kind, &title, &format!("{left}. {hint}"), None);
+        super::notify(due.kind, &title, &format!("{left}. {hint}"), None, None);
     }
 }
 

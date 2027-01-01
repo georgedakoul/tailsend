@@ -84,13 +84,9 @@ pub fn MyCode() -> Element {
     }
 }
 
-/// The photo of a friend. Nobody else gets one shown: a picture is data from their device, and that
-/// waits until they are accepted.
+/// The photo of a friend, or of someone who asks to be one.
 fn photo_of(friend: &Friend) -> Option<String> {
-    let photo = friend.person.photo.as_deref();
-    photo
-        .filter(|_| friend.bond == Bond::Friends)
-        .and_then(picture_url)
+    friend.person.photo.as_deref().and_then(picture_url)
 }
 
 #[component]
@@ -99,7 +95,7 @@ fn Request(friend: Friend) -> Element {
     let name = &friend.person.name;
     rsx! {
         li {
-            Avatar { name: name.clone() }
+            Avatar { name: name.clone(), photo: photo_of(&friend) }
             span { class: "who name", "{name}" }
             button { class: "secondary small", onclick: move |_| platform::change_book(Change::Remove(no.clone())), {t("Decline")} }
             button { class: "primary small", onclick: move |_| platform::change_book(Change::Accept(yes.clone())), {t("Accept")} }

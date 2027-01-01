@@ -28,7 +28,7 @@ design, `docs/adr/` the decisions.
 - Messages between friends are internally tagged enums. Maps with number keys do not survive that JSON.
 - The browser half of tailcat-rs keeps a place for every visitor forever and has 1024, and the native half
   keeps greeting visitors that left. `worker/friends.rs` and `native/road.rs` work around both.
-- What a friend may see before accepting is ADR 0006. Keep names, photos, covers and links out of it.
+- What a friend may see before accepting is ADR 0006. Keep the names, covers and links of folders out of it.
 
 - `crates/app/public/privacy.html` states what is stored and sent. A change to storage, permissions, relays or
   the Worker has to change it too.

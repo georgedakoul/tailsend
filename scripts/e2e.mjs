@@ -344,6 +344,11 @@ async function friends() {
   assert.match(code, /#@[1-9A-HJ-NP-Za-km-z]{10}$/);
   await shot(ann, "friends-empty");
   const bob = await join_("Bob");
+  await tab(bob, "Profile");
+  const picker = bob.waitForEvent("filechooser");
+  await bob.getByRole("button", { name: "Choose your photo" }).click();
+  await (await picker).setFiles(join(folder, "Portrait.jpg"));
+  await bob.getByRole("button", { name: "Remove the photo" }).waitFor();
   await tab(bob, "Friends");
   // Ann's address takes a moment to reach the site.
   await until(() => records.size >= 2);
@@ -352,6 +357,8 @@ async function friends() {
   await shot(bob, "meet");
   await bob.getByRole("button", { name: "Add friend" }).click();
   await ann.getByRole("heading", { name: "Bob wants to be your friend" }).waitFor({ timeout: 40_000 });
+  // In the question and in the list behind it.
+  await until(async () => (await ann.locator(".sheet img, .people img").count()) === 2);
   await shot(ann, "request");
   await ann.getByRole("button", { name: "Accept" }).last().click();
   await bob.getByText("You are friends.").waitFor({ timeout: 40_000 });
@@ -411,7 +418,7 @@ async function friends() {
 
 async function until(condition) {
   for (let i = 0; i < 200; i++) {
-    if (condition()) return;
+    if (await condition()) return;
     await new Promise((next) => setTimeout(next, 200));
   }
   throw new Error("nothing happened for 40 seconds");

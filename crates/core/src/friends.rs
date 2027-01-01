@@ -230,11 +230,11 @@ impl Book {
         }
     }
 
-    /// My card for someone. A photo and what wakes me are for friends only.
-    fn card_for(&self, friend: bool) -> Card {
+    /// My card for anyone who has my code. They get my photo once I ask or accept them.
+    fn card_for_strangers(&self) -> Card {
         let mut card = self.card();
-        card.person.photo = card.person.photo.filter(|_| friend);
-        card.wake = card.wake.filter(|_| friend);
+        card.person.photo = None;
+        card.wake = None;
         card
     }
 
@@ -386,7 +386,7 @@ impl Book {
     /// Answers a visitor. Also returns the friend to visit in turn, if they have news.
     pub fn greeted(&mut self, greeting: Greeting) -> (Welcome, Option<String>) {
         match greeting {
-            Greeting::Card => (Welcome::Card(self.card_for(false)), None),
+            Greeting::Card => (Welcome::Card(self.card_for_strangers()), None),
             Greeting::Befriend { token, card } => {
                 self.asked_by(token, card.checked());
                 // The same answer whatever I think of them, now or later.
@@ -400,7 +400,7 @@ impl Book {
                 news,
                 offers,
             } => {
-                let (stranger, mine) = (self.card_for(false), self.card());
+                let (stranger, mine) = (self.card_for_strangers(), self.card());
                 let friend = self.friends.iter_mut().find(|f| f.known.contains(&token));
                 let Some(friend) = friend else {
                     return (Welcome::Stranger, None);
@@ -488,7 +488,9 @@ impl Book {
     fn greeting(&self, code: &str, news: bool) -> Option<Greeting> {
         let friend = self.friend(code)?;
         let token = friend.token.clone();
-        let card = self.card_for(friend.bond == Bond::Friends);
+        // My photo goes along with a request, so that they can tell who is asking.
+        let mut card = self.card();
+        card.wake = card.wake.filter(|_| friend.bond == Bond::Friends);
         Some(match friend.bond {
             Bond::Asking => return None,
             Bond::Asked if !friend.delivered => Greeting::Befriend { token, card },
@@ -694,11 +696,12 @@ mod tests {
     #[test]
     fn a_request_needs_an_answer_before_anything_is_shared() {
         let (mut ann, mut bob) = (person("Ann"), person("Bob"));
-        assert_eq!(bob.apply(Change::Ask(ann.card())), [ann.code.clone()]);
+        let card = ann.card_for_strangers();
+        assert_eq!(bob.apply(Change::Ask(card)), [ann.code.clone()]);
         visit(&mut bob, &mut ann, true);
         assert_eq!(ann.friends[0].bond, Bond::Asking);
         assert_eq!(ann.friends[0].person.name, "Bob");
-        assert_eq!(ann.friends[0].person.photo, None, "photos are for friends");
+        assert!(ann.friends[0].person.photo.is_some(), "Ann sees who asks");
         // Ann cannot invite someone she has not accepted, and Bob still waits.
         let invite = Change::Invite {
             id: 1,
@@ -710,6 +713,9 @@ mod tests {
         visit(&mut bob, &mut ann, false);
         assert_eq!(bob.friends[0].bond, Bond::Asked);
         assert!(bob.friends[0].offers.is_empty());
+        assert!(ann.friends[0].person.photo.is_some(), "and still does");
+        // Bob asked with what anyone with Ann's code gets to see.
+        assert_eq!(bob.friends[0].person.photo, None);
 
         assert_eq!(ann.apply(Change::Accept(bob.code.clone())), [&*bob.code]);
         // Bob hears of it on his own next visit, even if Ann's never arrived.
@@ -796,7 +802,7 @@ mod tests {
     fn only_friends_learn_what_wakes_a_phone() {
         let (mut ann, mut bob) = (person("Ann"), person("Bob"));
         ann.apply(Change::Wake(Some("dQw4:APA91b-x_Y".into())));
-        bob.apply(Change::Ask(ann.card_for(false)));
+        bob.apply(Change::Ask(ann.card_for_strangers()));
         visit(&mut bob, &mut ann, true);
         assert_eq!(bob.friends[0].wake, None);
         assert!(bob.knows(&ann.code) && !bob.knows(Code::random().as_str()));

@@ -32,7 +32,9 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -46,6 +48,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.Os
 import android.system.OsConstants
+import android.util.Base64
 import android.util.Size
 import android.view.View
 import android.widget.Toast
@@ -277,7 +280,9 @@ object Bridge {
 
     @JvmStatic fun forgetNews() = NewsJob.forget(context)
 
-    @JvmStatic fun notify(channel: String, channelName: String, title: String, text: String, link: String) {
+    @JvmStatic fun notify(
+        channel: String, channelName: String, title: String, text: String, link: String, photo: String
+    ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_DEFAULT)
@@ -287,6 +292,7 @@ object Bridge {
         val open = PendingIntent.getActivity(context, link.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE)
         val message = Notification.Builder(context, channel)
             .setSmallIcon(Icon.createWithResource(context, R.drawable.ic_share))
+            .setLargeIcon(face(photo))
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
@@ -294,6 +300,18 @@ object Bridge {
             .setAutoCancel(true)
             .build()
         manager.notify(title.hashCode(), message)
+    }
+
+    /** The photo of a person, which came from their device and may be anything. */
+    private fun face(base64: String): Bitmap? = try {
+        val jpeg = Base64.decode(base64, Base64.DEFAULT)
+        val about = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, about)
+        // A small file can unfold into more pixels than the phone has memory for.
+        val fits = about.outWidth.toLong() * about.outHeight in 1..4_000_000
+        if (fits) ThumbnailUtils.extractThumbnail(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size), 256, 256) else null
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     /**

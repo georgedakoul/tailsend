@@ -7344,7 +7344,7 @@ dependencies = [
 
 [[package]]
 name = "tailsend"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -7360,6 +7360,7 @@ dependencies = [
  "jni 0.21.1",
  "js-sys",
  "mime_guess",
+ "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "qrcode 0.14.1",
  "reqwest",
@@ -7380,7 +7381,7 @@ dependencies = [
 
 [[package]]
 name = "tailsend-core"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.2.17",
@@ -7393,7 +7394,7 @@ dependencies = [
 
 [[package]]
 name = "tailsend-worker"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "futures-channel",
  "futures-util",

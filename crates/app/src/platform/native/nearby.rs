@@ -182,7 +182,7 @@ fn suggest(card: &Card) {
     let title = tf("{name} is nearby", &[("name", &card.person.name)]);
     let hint = t("Do you know them? You can become friends in TailSend.");
     let link = Code::parse(&card.code).map(Link::Person);
-    notify(Notice::Nearby, &title, hint, link.as_ref());
+    notify(Notice::Nearby, &title, hint, link.as_ref(), None);
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ use super::folder;
 use super::{REQUESTS, claim_folder, restore};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::words::t;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use std::path::PathBuf;
 #[cfg(any(feature = "desktop", target_os = "linux"))]
 use std::process::{Command, Stdio};
@@ -233,16 +235,22 @@ fn plain(text: &str) -> String {
 }
 
 /// Shows a notification that opens the window when it is clicked.
-pub fn show_notice(_: Notice, title: &str, hint: &str, link: Option<&Link>) {
+pub fn show_notice(_: Notice, title: &str, hint: &str, link: Option<&Link>, photo: Option<&str>) {
     // The same address as on the website, which leads to the app.
     let link = link.map(Link::app_url);
-    if let Err(error) = show(title, hint, link) {
+    let photo = photo.and_then(|photo| STANDARD.decode(photo).ok());
+    if let Err(error) = show(title, hint, link, photo) {
         eprintln!("showing a notification: {error}");
     }
 }
 
 #[cfg(target_os = "linux")]
-fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), dbus::Error> {
+fn show(
+    text: &str,
+    hint: &str,
+    link: Option<String>,
+    photo: Option<Vec<u8>>,
+) -> Result<(), dbus::Error> {
     use dbus::arg::{PropMap, Variant};
     use dbus::blocking::Connection;
     use dbus::message::MatchRule;
@@ -254,7 +262,12 @@ fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), dbus::Error>
 
     let bus = Connection::new_session()?;
     let mut hints = PropMap::new();
-    if let Some(icon) = folder().map(|folder| folder.join("icon.png")) {
+    if let Some(face) = photo.and_then(|jpeg| face(&jpeg)) {
+        // Width, height, bytes in a row, transparency, bits in a sample, samples in a pixel.
+        let (side, row) = (FACE as i32, 3 * FACE as i32);
+        let face = (side, side, row, false, 8i32, 3i32, face);
+        hints.insert("image-data".into(), Variant(Box::new(face)));
+    } else if let Some(icon) = folder().map(|folder| folder.join("icon.png")) {
         let _ = std::fs::write(&icon, include_bytes!("../../../icons/256.png"));
         let icon = icon.to_string_lossy().into_owned();
         hints.insert("image-path".into(), Variant(Box::new(icon)));
@@ -306,8 +319,42 @@ fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), dbus::Error>
     Ok(())
 }
 
+/// The pixels of a photo that came from someone else's device, cut to a square.
+#[cfg(target_os = "linux")]
+fn face(jpeg: &[u8]) -> Option<Vec<u8>> {
+    use image::{ImageFormat, imageops::FilterType};
+    let photo = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).ok()?;
+    let face = photo.resize_to_fill(FACE, FACE, FilterType::Triangle);
+    Some(face.to_rgb8().into_raw())
+}
+
+#[cfg(target_os = "linux")]
+const FACE: u32 = 128;
+
+/// Windows wants a photo as a file, and keeps a notification in its list for three days.
 #[cfg(windows)]
-fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+fn face_file(jpeg: &[u8]) -> std::io::Result<PathBuf> {
+    let faces = folder().ok_or(std::io::ErrorKind::NotFound)?.join("faces");
+    std::fs::create_dir_all(&faces)?;
+    for old in std::fs::read_dir(&faces)?.flatten() {
+        let age = old.metadata()?.modified()?.elapsed();
+        if age.is_ok_and(|age| age.as_secs() > 3 * 86_400) {
+            std::fs::remove_file(old.path())?;
+        }
+    }
+    let name = u64::from_ne_bytes(tailsend_core::random());
+    let file = faces.join(format!("{name:x}.jpg"));
+    std::fs::write(&file, jpeg)?;
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn show(
+    text: &str,
+    hint: &str,
+    link: Option<String>,
+    photo: Option<Vec<u8>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
     use windows::core::HSTRING;
@@ -320,12 +367,18 @@ fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), Box<dyn std:
         std::fs::write(&icon, include_bytes!("../../../icons/256.png"))?;
         about.set_string("IconUri", icon.to_string_lossy().as_ref())?;
     }
+    let face = photo.and_then(|jpeg| face_file(&jpeg).ok());
+    let face = face.map(|file| {
+        let file = plain(&file.to_string_lossy());
+        format!(r#"<image placement="appLogoOverride" hint-crop="circle" src="file:///{file}"/>"#)
+    });
     // A click opens the same address as a link on the website does.
     let content = format!(
-        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
+        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text>{}</binding></visual></toast>"#,
         plain(&link.unwrap_or_else(|| format!("{}://open/", super::APP_SCHEME))),
         plain(text),
         plain(hint),
+        face.unwrap_or_default(),
     );
     let document = XmlDocument::new()?;
     document.LoadXml(&HSTRING::from(content))?;
@@ -337,14 +390,29 @@ fn show(text: &str, hint: &str, link: Option<String>) -> Result<(), Box<dyn std:
 /// A click opens the app, as on its icon.
 #[cfg(target_os = "macos")]
 #[allow(deprecated)] // The newer way refuses apps without a paid certificate.
-fn show(text: &str, hint: &str, _: Option<String>) -> Result<(), std::convert::Infallible> {
-    use objc2_foundation::{NSString, NSUserNotification, NSUserNotificationCenter};
+fn show(
+    text: &str,
+    hint: &str,
+    _: Option<String>,
+    photo: Option<Vec<u8>>,
+) -> Result<(), std::convert::Infallible> {
+    use objc2::rc::{Allocated, Retained};
+    use objc2::{class, msg_send, runtime::AnyObject};
+    use objc2_foundation::{NSData, NSString, NSUserNotification, NSUserNotificationCenter};
     let notification = NSUserNotification::new();
     // Without a name of its own it would take the place of the one before.
     let name = super::super::now_ms().to_string();
     notification.setIdentifier(Some(&NSString::from_str(&name)));
     notification.setTitle(Some(&NSString::from_str(text)));
     notification.setInformativeText(Some(&NSString::from_str(hint)));
+    if let Some(jpeg) = photo.map(|jpeg| NSData::with_bytes(&jpeg)) {
+        // SAFETY: NSImage gives nothing for what is no image, and the property takes an NSImage.
+        unsafe {
+            let image: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+            let image: Option<Retained<AnyObject>> = msg_send![image, initWithData: &*jpeg];
+            let _: () = msg_send![&*notification, setContentImage: image.as_deref()];
+        }
+    }
     NSUserNotificationCenter::defaultUserNotificationCenter().deliverNotification(&notification);
     Ok(())
 }
