@@ -5,7 +5,7 @@ design, `docs/adr/` the decisions.
 
 ## Commands
 
-- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 27, 15 and 5 passed.
+- Tests: `cargo test -p tailsend-core -p tailsend`. and `node --test site/`. Healthy: 29, 15 and 6 passed.
 - Lint: `cargo clippy -p tailsend-core -p tailsend --all-targets`, and for the web
   `cargo clippy -p tailsend-worker -p tailsend --features tailsend/web --target wasm32-unknown-unknown`.
 - Web: `scripts/build-web.sh`, then `scripts/e2e.mjs` (usage in the file). Healthy: last line `ok`.

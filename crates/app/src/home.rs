@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 pub fn Home() -> Element {
     let ui = use_context::<Ui>();
     let state = ui.state.read();
-    if state.shares.is_empty() && !has_folders(&state.book) {
+    if state.shares.is_empty() && !has_folders(&state) {
         return rsx! {
             Welcome { unfinished: !state.draft.files.is_empty() }
         };

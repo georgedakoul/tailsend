@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use tailcat::PrivateKey;
 use tailsend_core::bridge::Traffic;
 use tailsend_core::friends::Book;
+use tailsend_core::visits::Visits;
 use tailsend_core::{Code, Folder, owner_token, random};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -220,6 +221,14 @@ pub fn read_settings() -> Settings {
 
 pub fn write_settings(settings: &Settings) {
     write("settings.json", settings);
+}
+
+pub fn read_visits() -> Visits {
+    read("visits.json")
+}
+
+pub fn write_visits(visits: &Visits) {
+    write("visits.json", visits);
 }
 
 pub fn read_told() -> BTreeSet<String> {

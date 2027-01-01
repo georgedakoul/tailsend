@@ -108,7 +108,8 @@ sequenceDiagram
    after the `#` of the link, and browsers never send that part to a web server.
 2. **The web server cannot open a share.** It serves the app and keeps one small record per share: the
    address, encrypted with a key that only the code yields. It never sees a file or a name. The
-   record is deleted when the share stops, and expires within two days if the sender disappears.
+   address is deleted when the share stops, and expires within two days if the sender disappears. A
+   mark that the share was stopped stays for 30 days, for the people who have it in their list.
 3. **The relay joins two devices that cannot reach each other.** It forwards WireGuard packets that
    it cannot read.
 4. **The sender's device answers requests.** It lists the files, makes small previews, and reads each
@@ -121,12 +122,14 @@ sequenceDiagram
    private storage, so after a restart each share returns with the same link. Files that were
    deleted or edited meanwhile are left out.
 
-8. **Friends' devices visit each other.** Each person has a permanent code, stored like a share's, and
+8. **The recipient's app remembers what was opened.** A folder opened with a link or a QR code stays
+   under "Shared with you" until its sender stops it, its time is up, or the recipient removes it.
+9. **Friends' devices visit each other.** Each person has a permanent code, stored like a share's, and
    friends hold a secret between them that proves who is visiting. No server knows who is friends with
    whom. While both apps are open, news travels at once, otherwise when the other one opens.
-9. **Nothing arrives before it is accepted.** Until then the sender's device does not send the folder's
-   name, its picture or its link, and the receiving one drops them if it does. A person's photo
-   goes to their friends and to those they ask to become one.
+10. **Nothing arrives before it is accepted.** Until then the sender's device does not send the folder's
+    name, its picture or its link, and the receiving one drops them if it does. A person's photo
+    goes to their friends and to those they ask to become one.
 
 | People nearby | An offered folder |
 | :---: | :---: |

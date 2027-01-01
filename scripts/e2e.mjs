@@ -29,12 +29,12 @@ const env = {
   READS: limiter,
   WRITES: limiter,
   LINKS: {
-    get: async (id) => records.get(id)?.value ?? null,
-    getWithMetadata: async (id) => ({ metadata: records.get(id)?.metadata ?? null }),
+    getWithMetadata: async (id) => ({ value: records.get(id)?.value ?? null, metadata: records.get(id)?.metadata ?? null }),
     put: async (id, value, { metadata }) => void records.set(id, { value, metadata }),
-    delete: async (id) => void records.delete(id),
   },
 };
+// The ones that lead to a device. A share that was stopped leaves only a mark.
+const live = () => [...records.values()].filter(({ metadata }) => !metadata.stopped).length;
 let storageWorks = true;
 // Lets the test move the worker's clock, because a share lasts a day at least.
 const clock = `const now = Date.now; let skew = 0; Date.now = () => now() + skew;
@@ -300,21 +300,49 @@ await host.getByRole("heading", { name: "1 open share" }).waitFor();
 assert.equal(await again("30 days"), firstTime, "the link changed");
 const returned = await open(`${origin}/${firstTime.slice(firstTime.indexOf("#"))}`, phone);
 await returned.getByRole("heading", { name: "Photos" }).waitFor({ timeout: 40_000 });
-await returned.close();
+await returned.waitForFunction(() => document.querySelectorAll(".preview img").length === 1, null, { timeout: 60_000 });
+
+// Whoever opened a folder finds it again later, until its sender stops it or they take it off.
+await returned.goto(origin + "/" + new URL(link).hash);
+await returned.reload();
+await returned.getByRole("heading", { name: /Νάξος/ }).waitFor({ timeout: 40_000 });
+await returned.goto(origin);
+await returned.getByRole("button", { name: "Skip" }).click();
+await returned.getByRole("heading", { name: "Shared with you" }).waitFor();
+const cards = returned.locator(".folder-card");
+assert.equal(await cards.count(), 2);
+await until(async () => (await returned.locator(".folder-card img").count()) === 2);
+await shot(returned, "opened-before");
+await cards.filter({ hasText: "Photos" }).click();
+await returned.getByRole("heading", { name: "Photos" }).waitFor({ timeout: 40_000 });
+await returned.getByRole("button", { name: "Back" }).click();
+await returned.getByRole("button", { name: "Remove Photos" }).click();
+await shot(returned, "remove-opened");
+await returned.getByRole("button", { name: "Keep" }).click();
+assert.equal(await cards.count(), 2);
+await returned.getByRole("button", { name: "Remove Photos" }).click();
+await returned.getByRole("button", { name: "Remove", exact: true }).click();
+await cards.filter({ hasText: "Photos" }).waitFor({ state: "detached" });
+await returned.reload();
+await cards.filter({ hasText: "Νάξος" }).waitFor();
+assert.equal(await cards.count(), 1);
 await host.getByRole("button", { name: /Photos/ }).click();
 await host.getByRole("button", { name: "Stop sharing" }).click();
 await host.getByRole("button", { name: "Close the link" }).click();
 await host.getByRole("button", { name: /Νάξος/ }).click();
 
-for (let i = 0; i < 20 && records.size > 1; i++) await host.waitForTimeout(250);
-assert.equal(records.size, 1);
+for (let i = 0; i < 20 && live() > 1; i++) await host.waitForTimeout(250);
+assert.equal(live(), 1);
 await host.getByRole("button", { name: "Stop sharing" }).click();
 await host.getByRole("button", { name: "Close the link" }).click();
 await host.getByRole("heading", { name: "Send files of any size" }).waitFor();
 const late = await open(origin + "/" + new URL(link).hash, phone);
 await late.getByText("This share is not open").waitFor({ timeout: 40_000 });
 await shot(late, "closed");
-assert.equal(records.size, 0, "a stopped share leaves no record");
+assert.equal(live(), 0, "a stopped share leaves no address");
+await returned.reload();
+await returned.getByRole("heading", { name: "Send files of any size" }).waitFor();
+await returned.close();
 
 await host.getByRole("button", { name: "Profile", exact: true }).click();
 const photo = host.waitForEvent("filechooser");
@@ -389,9 +417,9 @@ async function friends() {
     throw error;
   });
   await shot(ann, "accepted");
-  await bob.getByRole("button", { name: /Secret plans/ }).waitFor({ timeout: 40_000 });
+  await bob.getByRole("button", { name: /^Secret plans/ }).waitFor({ timeout: 40_000 });
   await shot(bob, "shared-with-me");
-  await bob.getByRole("button", { name: /Secret plans/ }).click();
+  await bob.getByRole("button", { name: /^Secret plans/ }).click();
   await bob.getByRole("heading", { name: "Secret plans" }).waitFor({ timeout: 40_000 });
   const save = bob.waitForEvent("download");
   await bob.getByRole("button", { name: "Downloads" }).click();
@@ -401,9 +429,17 @@ async function friends() {
   // It leaves Bob's list when Ann stops, and a refusal is seen by Ann.
   await ann.getByRole("button", { name: "Stop sharing" }).click();
   await ann.getByRole("button", { name: "Close the link" }).click();
-  await bob.getByRole("button", { name: /Secret plans/ }).waitFor({ state: "detached", timeout: 40_000 });
+  await bob.getByRole("button", { name: /^Secret plans/ }).waitFor({ state: "detached", timeout: 40_000 });
   await share("Sunset.jpg", "More plans");
   await bob.getByRole("button", { name: "Decline" }).click();
+  await ann.getByText("Declined").waitFor({ timeout: 40_000 });
+  // Taking an accepted folder off the list is a refusal too.
+  await ann.getByRole("button", { name: "Back" }).click();
+  await share("Sunset.jpg", "Last plans");
+  await bob.getByRole("button", { name: "Accept" }).click();
+  await bob.getByRole("button", { name: "Remove Last plans" }).click({ timeout: 40_000 });
+  await bob.getByRole("button", { name: "Remove", exact: true }).last().click();
+  await bob.getByRole("button", { name: /^Last plans/ }).waitFor({ state: "detached" });
   await ann.getByText("Declined").waitFor({ timeout: 40_000 });
 
   // A new visit remembers the friend, and a removal reaches the other side.
@@ -481,7 +517,7 @@ async function iphone() {
 
 await friends();
 
-const unexpected = errors.filter((text) => !/ERR_INTERNET_DISCONNECTED|WebSocket|status of (404|500)/.test(text));
+const unexpected = errors.filter((text) => !/ERR_INTERNET_DISCONNECTED|WebSocket|status of (404|410|500)/.test(text));
 assert.deepEqual(unexpected, []);
 console.log("ok");
 await browser.close();

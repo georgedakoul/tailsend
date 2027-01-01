@@ -173,6 +173,7 @@ pub fn set_visible(visible: bool) {
     let before = VISIBLE.swap(visible, Ordering::Relaxed);
     if visible {
         meet_known();
+        super::check_visits();
     }
     if visible && !before {
         WAKE.notify_one();

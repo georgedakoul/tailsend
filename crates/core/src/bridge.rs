@@ -3,6 +3,7 @@
 
 use crate::Folder;
 use crate::friends::{Book, Card, Change};
+use crate::visits::Found;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,6 +29,8 @@ pub enum ToWorker {
     Change(Change),
     /// Asks who is behind a code.
     Look(String),
+    /// Asks whether a share still exists, by its link.
+    Check(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,6 +75,10 @@ pub enum FromWorker {
     Looked {
         code: String,
         card: Option<Card>,
+    },
+    Checked {
+        link: String,
+        found: Found,
     },
 }
 

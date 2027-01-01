@@ -286,6 +286,9 @@ a.button { color: inherit; font-weight: 550; padding: 10px 4px; }
   display: grid; gap: 24px 16px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 }
 .folder-card { width: 100%; flex-direction: column; align-items: stretch; gap: 0; padding: 0; text-align: left; border-radius: 12px; font-weight: 400; }
+.folders li { position: relative; }
+/* On the picture, below the tab of the folder. */
+.folders .corner { top: 20px; z-index: 1; }
 .folder-card .title { margin-top: 10px; font-weight: 600; font-size: 0.9375rem; }
 .state { display: flex; align-items: center; gap: 7px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }

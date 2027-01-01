@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use tailcat::runtime::CONNECTION_INFO;
 use tailcat::{Client, PrivateKey, Region, Server, ServerConfig, TcpHandler, protocol};
+use tailsend_core::visits::Found;
 use tailsend_core::{Code, Conn, Link, Locker, SITE, WAKE_PATH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::task::JoinSet;
@@ -85,6 +86,12 @@ pub async fn withdraw(code: &Code, owner: &str) {
     let request = http().delete(locker(code).await.url());
     // Left alone, the record expires by itself.
     let _ = request.header("X-Owner", owner).send().await;
+}
+
+/// Whether a share still exists, unless the site cannot be asked.
+pub async fn find(code: &Code) -> Option<Found> {
+    let answer = http().get(locker(code).await.url()).send().await.ok()?;
+    Found::of_status(answer.status().as_u16())
 }
 
 /// Wakes a phone through the site, which passes it on to Google.

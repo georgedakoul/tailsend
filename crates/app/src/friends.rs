@@ -1,10 +1,12 @@
-use crate::platform;
+use crate::platform::{self, State};
 use crate::share::LinkCard;
 use crate::widgets::{Avatar, FolderPicture, Icon, Symbol};
 use crate::words::{t, tf};
 use crate::{Ui, format};
 use dioxus::prelude::*;
-use tailsend_core::friends::{Bond, Book, Card, Change, Friend, Received};
+use std::time::Duration;
+use tailsend_core::friends::{Bond, Book, Card, Change, Friend, Offer, Received};
+use tailsend_core::visits::Visit;
 use tailsend_core::{Code, Link, picture_url};
 
 #[component]
@@ -284,34 +286,115 @@ fn accepted(book: &Book) -> impl Iterator<Item = (&Friend, &Received)> {
     })
 }
 
-pub fn has_folders(book: &Book) -> bool {
-    accepted(book).next().is_some()
+/// The folders opened with a link, except those that a friend also offered.
+fn visited(state: &State) -> impl Iterator<Item = &Visit> {
+    let visits = state.visits.iter();
+    visits.filter(|visit| !state.book.has_folder(&visit.offer.link))
 }
 
-/// The folders of friends that were accepted and are still open.
+pub fn has_folders(state: &State) -> bool {
+    accepted(&state.book).next().is_some() || visited(state).next().is_some()
+}
+
+/// A folder from someone else, as its card shows it.
+#[derive(Clone, PartialEq)]
+struct Theirs {
+    offer: Offer,
+    from: String,
+    /// The friend who offered it. Nobody, if it was opened with a link.
+    friend: Option<String>,
+}
+
+impl Theirs {
+    fn remove(&self) {
+        match &self.friend {
+            Some(code) => platform::change_book(Change::Answer {
+                code: code.clone(),
+                id: self.offer.id,
+                accept: false,
+            }),
+            None => platform::forget_visit(&self.offer.link),
+        }
+    }
+}
+
+/// How often to ask whether the folders are still shared.
+const CHECK_EVERY: Duration = Duration::from_secs(300);
+
+/// The folders of friends that were accepted, and those opened with a link, while they are open.
 #[component]
 pub fn SharedWithMe() -> Element {
     let ui = use_context::<Ui>();
+    let mut removing = use_signal(|| None::<Theirs>);
+    use_future(|| async {
+        loop {
+            platform::check_visits();
+            platform::sleep(CHECK_EVERY).await;
+        }
+    });
     let state = ui.state.read();
-    if !has_folders(&state.book) {
+    if !has_folders(&state) {
         return rsx! {};
     }
+    let offered = accepted(&state.book).map(|(friend, received)| Theirs {
+        offer: received.offer.clone(),
+        from: friend.person.name.clone(),
+        friend: Some(friend.code.clone()),
+    });
+    let opened = visited(&state).map(|visit| Theirs {
+        offer: visit.offer.clone(),
+        from: visit.from.clone(),
+        friend: None,
+    });
     rsx! {
         section { class: "block",
             h2 { {t("Shared with you")} }
             ul { class: "folders",
-                for (friend , received) in accepted(&state.book) {
-                    OfferedFolder { key: "{friend.code}-{received.offer.id}", friend: friend.person.name.clone(), received: received.clone() }
+                for folder in offered.chain(opened) {
+                    TheirFolder {
+                        key: "{folder.friend:?}-{folder.offer.id}",
+                        folder: folder.clone(),
+                        on_remove: move |_| removing.set(Some(folder.clone())),
+                    }
+                }
+            }
+        }
+        if let Some(folder) = removing() {
+            div { class: "sheet-back",
+                div { class: "sheet", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "removing",
+                    h2 { id: "removing", {t("Remove this folder?")} }
+                    p { class: "muted name", "{title_of(&folder)}" }
+                    div { class: "row",
+                        button { class: "secondary big", autofocus: true, onclick: move |_| removing.set(None), {t("Keep")} }
+                        button {
+                            class: "danger big",
+                            onclick: move |_| {
+                                folder.remove();
+                                removing.set(None);
+                            },
+                            {t("Remove")}
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+fn title_of(folder: &Theirs) -> String {
+    match (folder.offer.name.as_str(), &folder.friend) {
+        // Its name comes with the friend's next answer.
+        ("", Some(_)) => t("Opening…").into(),
+        ("", None) => t("Shared files").into(),
+        (name, _) => name.into(),
+    }
+}
+
 #[component]
-fn OfferedFolder(friend: String, received: Received) -> Element {
+fn TheirFolder(folder: Theirs, on_remove: EventHandler<()>) -> Element {
     let ui = use_context::<Ui>();
-    let offer = received.offer;
+    let title = title_of(&folder);
+    let offer = folder.offer;
     let link = Link::parse(&offer.link);
     let files = format::files(offer.count);
     rsx! {
@@ -321,12 +404,20 @@ fn OfferedFolder(friend: String, received: Received) -> Element {
                 disabled: link.is_none(),
                 onclick: move |_| if let Some(link) = &link { ui.follow(link) },
                 FolderPicture { src: offer.cover.as_deref().and_then(picture_url) }
-                span { class: "name title", if offer.name.is_empty() { {t("Opening…")} } else { "{offer.name}" } }
+                span { class: "name title", "{title}" }
                 span { class: "muted", "{files}, {format::size(offer.size)}" }
-                span { class: "muted state",
-                    i { class: "dot" }
-                    span { class: "name", {tf("From {name}", &[("name", &friend)])} }
+                if !folder.from.is_empty() {
+                    span { class: "muted state",
+                        i { class: "dot" }
+                        span { class: "name", {tf("From {name}", &[("name", &folder.from)])} }
+                    }
                 }
+            }
+            button {
+                class: "corner",
+                "aria-label": tf("Remove {name}", &[("name", &title)]),
+                onclick: move |_| on_remove.call(()),
+                "×"
             }
         }
     }

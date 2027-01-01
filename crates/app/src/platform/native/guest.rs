@@ -1,7 +1,7 @@
 //! Receives a shared folder inside the app.
 
 use super::road::{Stream, dial};
-use super::{RUNTIME, now_ms, picture_of, system};
+use super::{PICTURE, RUNTIME, now_ms, picture_of, system, visits};
 use base64::Engine;
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -141,6 +141,7 @@ async fn browsing(visit: Arc<Visit>, mut wants: UnboundedReceiver<Want>) {
         return visit.tell(Heard::Unreachable);
     };
     *lock(&visit.folder) = folder.clone();
+    visits::opened(&visit.link, &folder);
     visit.tell(Heard::Folder(folder));
 
     let mut client = Some(client);
@@ -155,6 +156,9 @@ async fn browsing(visit: Arc<Visit>, mut wants: UnboundedReceiver<Want>) {
             return;
         }
         if let Ok(Some(heard)) = result {
+            if let Heard::Thumb(_, url) = &heard {
+                visits::cover(&visit.link, url.trim_start_matches(PICTURE));
+            }
             visit.tell(heard);
         }
     }

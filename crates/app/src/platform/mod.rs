@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use tailsend_core::bridge::Traffic;
 use tailsend_core::friends::{Book, Card, Offer};
+use tailsend_core::visits::Visits;
 use tailsend_core::{Entry, Folder, Person, random, unique_names};
 
 /// A small JPEG as a `data:` address, which both a page and another device can show.
@@ -80,6 +81,8 @@ pub struct State {
     pub shares: Vec<Share>,
     pub profile: Profile,
     pub book: Book,
+    /// Folders opened with a link.
+    pub visits: Visits,
     /// Another tab of the browser already talks with friends.
     pub book_busy: bool,
     /// The answer to the last question who is behind a code.

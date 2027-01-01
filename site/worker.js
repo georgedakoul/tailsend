@@ -2,6 +2,8 @@
 // the link holds, so nothing here can open a share. Everything else on the site is a static file.
 const LONGEST_SECONDS = 2 * 24 * 60 * 60;
 const LARGEST_RECORD = 2048;
+// For as long, people who opened a share learn that it was stopped, rather than that its sender is away.
+const STOPPED_SECONDS = 30 * 24 * 60 * 60;
 
 const sha256 = async (text) => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -74,8 +76,9 @@ export default {
     if (!success) return reply(429);
 
     if (reading) {
-      const record = await env.LINKS.get(id, "arrayBuffer");
-      return record ? reply(200, record) : reply(404);
+      const { value, metadata } = await env.LINKS.getWithMetadata(id, "arrayBuffer");
+      if (metadata?.stopped) return reply(410);
+      return value ? reply(200, value) : reply(404);
     }
     if (request.method !== "PUT" && request.method !== "DELETE") return reply(405);
 
@@ -86,7 +89,8 @@ export default {
     if (metadata && metadata.owner !== owner) return reply(403);
 
     if (request.method === "DELETE") {
-      if (metadata) await env.LINKS.delete(id);
+      // The address goes, and a mark stays. The owner may still open the share again.
+      if (metadata) await env.LINKS.put(id, "", { expirationTtl: STOPPED_SECONDS, metadata: { owner, stopped: true } });
       return reply(204);
     }
     if (Number(request.headers.get("Content-Length") ?? 0) > LARGEST_RECORD) return reply(413);

@@ -12,10 +12,8 @@ function setup(allowed = true) {
     WRITES: limiter,
     WAKES: limiter,
     LINKS: {
-      get: async (key) => records.get(key)?.value ?? null,
       getWithMetadata: async (key) => ({ value: records.get(key)?.value ?? null, metadata: records.get(key)?.metadata ?? null }),
       put: async (key, value, options) => void records.set(key, { value, ...options }),
-      delete: async (key) => void records.delete(key),
     },
   };
   const call = async (method, { path = `/api/link/${id}`, token = owner, body } = {}) =>
@@ -32,7 +30,18 @@ test("a record is stored, read, renewed and deleted by its owner", async () => {
   assert.equal(records.get(id).expirationTtl, 172800);
   assert.ok(!JSON.stringify(records.get(id).metadata).includes(owner), "the token itself is not kept");
   assert.equal((await call("DELETE")).status, 204);
-  assert.equal((await call("GET")).status, 404);
+  assert.deepEqual([records.get(id).value, records.get(id).expirationTtl], ["", 2592000], "only a mark is left");
+  assert.equal((await call("GET")).status, 410);
+  assert.equal((await call("PUT", { body: "other", token: "b".repeat(32) })).status, 403);
+  // Its owner opens it again.
+  assert.equal((await call("PUT", { body: "three" })).status, 204);
+  assert.equal(await (await call("GET")).text(), "three");
+});
+
+test("stopping what is not there leaves nothing", async () => {
+  const { records, call } = setup();
+  assert.equal((await call("DELETE")).status, 204);
+  assert.equal(records.size, 0);
 });
 
 test("a link that was switched off stays off", async () => {

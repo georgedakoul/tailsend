@@ -132,7 +132,10 @@ impl Visit {
                 about.set(folder);
                 contact.set(Contact::Connected);
             }
-            Heard::Unreachable => contact.set(Contact::Unreachable),
+            Heard::Unreachable => {
+                contact.set(Contact::Unreachable);
+                platform::check_visits();
+            }
             Heard::Thumb(id, url) => {
                 thumbs.write().insert(id, url);
             }

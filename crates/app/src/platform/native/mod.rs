@@ -8,6 +8,7 @@ mod nearby;
 mod reminders;
 mod road;
 mod saved;
+mod visits;
 
 #[cfg(target_os = "android")]
 #[path = "android.rs"]
@@ -20,6 +21,7 @@ pub use friends::{change_book, look, meet, meet_again};
 pub use guest::*;
 pub use nearby::*;
 pub use system::*;
+pub use visits::{check_visits, forget_visit};
 
 use super::{
     Draft, Hosting, Notice, PICTURE, Picked, Picture, Profile, Settings, Share, Slot, State,
@@ -349,6 +351,7 @@ fn restore(serve: bool) {
         data.state.shares = all.iter().map(Saved::share).collect();
     });
     friends::restore();
+    visits::restore();
     if system::MEETS_AT_ONCE || data().state.shares.iter().any(Share::is_live) {
         friends::meet_known();
     }

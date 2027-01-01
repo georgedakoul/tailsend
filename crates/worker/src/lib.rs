@@ -69,6 +69,7 @@ pub fn run() {
                     friends.look(code);
                 }
             }
+            ToWorker::Check(link) => wasm_bindgen_futures::spawn_local(links::check(link)),
             other => {
                 if let Some(guest) = &guest {
                     guest.handle(other, parts.iter().next());

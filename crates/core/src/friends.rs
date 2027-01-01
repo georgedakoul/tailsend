@@ -246,6 +246,12 @@ impl Book {
         self.friends.iter().any(|f| f.bond == Bond::Friends)
     }
 
+    /// Whether a link is that of a folder I accepted from a friend.
+    pub fn has_folder(&self, link: &str) -> bool {
+        let mut offers = self.friends.iter().flat_map(|friend| &friend.offers);
+        offers.any(|got| got.answer == Some(true) && got.offer.link == link)
+    }
+
     /// Whether this is me, someone I dealt with before, or someone I removed.
     pub fn knows(&self, code: &str) -> bool {
         code == self.code || self.friend(code).is_some() || self.removed.iter().any(|c| c == code)

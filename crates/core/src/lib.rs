@@ -10,6 +10,7 @@ pub mod friends;
 mod kept;
 mod link;
 mod names;
+pub mod visits;
 mod wire;
 
 pub use fetch::{Road, Sink, Unfinished, fetch};

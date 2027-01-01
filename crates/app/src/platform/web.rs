@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 use tailsend_core::bridge::{FromWorker, ToWorker};
 use tailsend_core::friends::{Book, Change};
-use tailsend_core::{APP_SCHEME, Entry, Link};
+use tailsend_core::visits::Visits;
+use tailsend_core::{APP_SCHEME, Entry, Folder, Link};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
@@ -23,6 +24,7 @@ const INTRODUCED: &str = "tailsend-introduced";
 const NAME: &str = "tailsend-name";
 const PHOTO: &str = "tailsend-photo";
 const FRIENDS: &str = "tailsend-friends";
+const VISITS: &str = "tailsend-visits";
 /// Opening a larger picture would cost more waiting than looking at it is worth.
 pub const VIEW_LIMIT: u64 = 60_000_000;
 /// Browsers may not send Bluetooth signals.
@@ -46,6 +48,8 @@ thread_local! {
     static HEARD: RefCell<Vec<Heard>> = const { RefCell::new(Vec::new()) };
     /// Files waiting for the share sheet, which only a tap may open.
     static WAITING: RefCell<Vec<File>> = const { RefCell::new(Vec::new()) };
+    /// The link of the folder on show.
+    static VISITING: RefCell<Option<Link>> = const { RefCell::new(None) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
     static BACK: Cell<u32> = const { Cell::new(0) };
     static WAKE_LOCK: RefCell<Option<JsValue>> = const { RefCell::new(None) };
@@ -73,7 +77,62 @@ fn remembered() -> Data {
     data.state.profile = profile;
     let settings = read(SETTINGS).and_then(|json| serde_json::from_str(&json).ok());
     data.state.settings = settings.unwrap_or_default();
+    data.state.visits = read_visits();
     data
+}
+
+fn read_visits() -> Visits {
+    let json = storage().and_then(|store| store.get_item(VISITS).ok().flatten());
+    json.and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+/// Starts from what is stored, because another tab may have opened a folder meanwhile.
+fn change_visits(update: impl FnOnce(&mut Visits)) {
+    let before = read_visits();
+    let mut visits = before.clone();
+    update(&mut visits);
+    if visits != before {
+        let json = serde_json::to_string(&visits).expect("plain data always serializes");
+        remember(VISITS, &json);
+    }
+    if DATA.with_borrow(|data| data.state.visits != visits) {
+        change(|data| data.state.visits = visits);
+    }
+}
+
+pub fn forget_visit(link: &str) {
+    change_visits(|visits| visits.remove(link));
+}
+
+/// Takes the folders off the list whose sender stopped sharing or whose time is up.
+pub fn check_visits() {
+    change_visits(|visits| visits.expire(now_ms()));
+    for link in state().visits.links() {
+        tell(ToWorker::Check(link), []);
+    }
+}
+
+fn opened(folder: &Folder) {
+    let Some(link) = VISITING.with_borrow(Clone::clone) else {
+        return;
+    };
+    // What a friend offers is listed already, for as long as they offer it.
+    if !DATA.with_borrow(|data| data.state.book.has_folder(&link.url())) {
+        change_visits(|visits| visits.opened(&link, folder, now_ms()));
+    }
+}
+
+/// Gives the folder on show the picture of a file in it, if it has none of its own.
+async fn cover(picture: Blob) {
+    let Some(link) = VISITING.with_borrow(Clone::clone) else {
+        return;
+    };
+    if DATA.with_borrow(|data| data.state.visits.lacks_cover(&link))
+        && let Some(picture) = super::base64(&shrink(&picture).await.ok())
+    {
+        change_visits(|visits| visits.cover(&link, &picture));
+    }
 }
 
 fn is_hosting() -> bool {
@@ -269,9 +328,18 @@ fn receive(message: FromWorker, beside: Option<JsValue>) {
         }
         FromWorker::BookBusy => change(|data| data.state.book_busy = true),
         FromWorker::Looked { code, card } => change(|data| data.state.looked = Some((code, card))),
-        FromWorker::Files(folder) => tell_page(Heard::Folder(folder)),
+        FromWorker::Checked { link, found } => {
+            change_visits(|visits| visits.found(&link, found, now_ms()));
+        }
+        FromWorker::Files(folder) => {
+            opened(&folder);
+            tell_page(Heard::Folder(folder));
+        }
         FromWorker::Unreachable => tell_page(Heard::Unreachable),
         FromWorker::Thumb(id) => {
+            if let Some(Ok(picture)) = beside.clone().map(JsCast::dyn_into) {
+                spawn_local(cover(picture));
+            }
             if let Some(url) = address_of(beside) {
                 tell_page(Heard::Thumb(id, url));
             }
@@ -317,10 +385,12 @@ pub fn heard() -> Vec<Heard> {
 pub fn open_folder(link: &Link) {
     HEARD.take();
     WAITING.take();
+    VISITING.set(Some(link.clone()));
     tell(ToWorker::Open(link.url()), []);
 }
 
 pub fn leave_folder() {
+    VISITING.take();
     tell(ToWorker::Leave, []);
     set_busy(false);
 }
@@ -589,7 +659,7 @@ fn set_picture(slot: Slot, picture: Option<Picture>) {
     }
 }
 
-async fn shrink(file: &File) -> Result<Picture, JsValue> {
+async fn shrink(file: &Blob) -> Result<Picture, JsValue> {
     let bitmap = window().create_image_bitmap_with_blob(file)?;
     let bitmap: ImageBitmap = JsFuture::from(bitmap).await?.unchecked_into();
     let (width, height) = (bitmap.width() as f64, bitmap.height() as f64);
